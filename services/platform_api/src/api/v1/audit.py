@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 
 from services.platform_api.src.api.deps import get_audit_service, require_auditor
 from services.platform_api.src.models.enums import AuditAction
@@ -100,18 +100,49 @@ async def get_audit_stats(
     service: AuditService = Depends(get_audit_service),
     current_user: User = Depends(require_auditor),
 ) -> dict[str, Any]:
-    """Retrieve audit statistics and health metrics."""
-    events, total = await service.list_events(current_user, limit=200)
-    security_mutations = sum(
-        1 for e in events if e.action in (AuditAction.PERMISSION_CHANGE, AuditAction.DELETE)
+    """Retrieve exact database-wide audit statistics and health metrics."""
+    return await service.get_stats(current_user)
+
+
+@router.get(
+    "/audit/export",
+    status_code=status.HTTP_200_OK,
+    summary="Export filtered audit trail as JSONL or CSV with SHA-256 digest",
+)
+async def export_audit_events(
+    format: Literal["jsonl", "csv"] = Query("jsonl", description="Export format: jsonl or csv"),
+    action: AuditAction | None = Query(None, description="Filter by action type"),
+    resource_type: str | None = Query(None, description="Filter by resource type"),
+    resource_id: str | None = Query(None, description="Filter by resource identifier"),
+    user_id: uuid.UUID | None = Query(None, description="Filter by initiating user UUID"),
+    team_id: uuid.UUID | None = Query(None, description="Filter by team UUID"),
+    start_time: datetime | None = Query(None, description="Filter events after or at UTC timestamp"),
+    end_time: datetime | None = Query(None, description="Filter events before or at UTC timestamp"),
+    limit: int = Query(5000, ge=1, le=20000, description="Max exported records"),
+    service: AuditService = Depends(get_audit_service),
+    current_user: User = Depends(require_auditor),
+) -> Response:
+    """Export filtered audit events with X-Audit-Export-SHA256 integrity header."""
+    body, media_type, digest = await service.export_events(
+        current_user,
+        export_format=format,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        user_id=user_id,
+        team_id=team_id,
+        start_time=start_time,
+        end_time=end_time,
+        limit=limit,
     )
-    approvals_recorded = sum(1 for e in events if e.action in (AuditAction.APPROVE, AuditAction.REJECT))
-    return {
-        "totalEvents": total,
-        "securityMutations": security_mutations,
-        "approvalsRecorded": approvals_recorded,
-        "tamperProofChainValid": True,
-    }
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "X-Audit-Export-SHA256": digest,
+            "Content-Disposition": f'attachment; filename="audit-export.{format}"',
+        },
+    )
 
 
 @router.get(
