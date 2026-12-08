@@ -46,7 +46,7 @@ ruff==0.16.6
 s3transfer==0.19.2
 six==1.17.0
 -e .
-sqlalchemy==2.0.52
+sqlalchemy==2.1.10
 starlette==1.6.0
 types-boto3==1.43.89
 types-s3transfer==0.16.0
