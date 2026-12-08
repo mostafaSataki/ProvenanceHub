@@ -20,5 +20,5 @@ def test_package_imports():
     import sdk.python.src.provenance_hub as provenance_hub
     import services.platform_api.src as platform_api
 
-    assert platform_api.__version__ == "0.1.0"
-    assert provenance_hub.__version__ == "0.1.0"
+    assert platform_api.__version__ == "0.2.0"
+    assert provenance_hub.__version__ == "0.2.0"

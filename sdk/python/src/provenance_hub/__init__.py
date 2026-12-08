@@ -22,7 +22,7 @@ from provenance_hub.exceptions import (
 )
 from provenance_hub.run import ActiveRun
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _active_run: ActiveRun | None = None
 _default_client: ProvenanceHubClient | None = None
