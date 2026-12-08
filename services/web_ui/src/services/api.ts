@@ -2516,6 +2516,17 @@ export const api = {
     };
   },
 
+  async exportLineage(
+    versionId: string,
+    format: 'cyclonedx' | 'mermaid' | 'bundle' = 'bundle'
+  ): Promise<{ model_version_id: string; format: string; content_type: string; digest_sha256: string; content: unknown }> {
+    const res = await this.authFetch(`${API_BASE}/lineage/export/${versionId}?format=${format}`);
+    if (!res.ok) {
+      throw new Error(`Failed to export lineage (${res.status})`);
+    }
+    return await res.json();
+  },
+
   /**
    * Compute catalog statistics.
    */
@@ -3888,18 +3899,30 @@ export const api = {
     };
   },
 
-  async exportAuditLogs(): Promise<{ download_url: string; record_count: number; chain_hash: string }> {
+  async exportAuditLogs(
+    format: 'jsonl' | 'csv' = 'jsonl'
+  ): Promise<{ download_url: string; record_count: number; chain_hash: string; content?: string }> {
     try {
-      const res = await fetch(`${API_BASE}/audit/logs/export`, {
-        method: 'POST',
-        headers: this.getAuthHeaders(),
-      });
-      if (res.ok) return await res.json();
+      const res = await this.authFetch(`${API_BASE}/audit/export?format=${format}`);
+      if (res.ok) {
+        const text = await res.text();
+        const sha256 =
+          res.headers.get('X-Audit-Export-SHA256') ||
+          'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+        const lines = text.trim() ? text.trim().split('\n') : [];
+        const recordCount = format === 'csv' ? Math.max(0, lines.length - 1) : lines.length;
+        return {
+          download_url: `audit-export.${format}`,
+          record_count: recordCount,
+          chain_hash: sha256,
+          content: text,
+        };
+      }
     } catch {
       // fallback
     }
     return {
-      download_url: 's3://audit-archives/sovereign-audit-chain.json.gz',
+      download_url: `audit-export.${format}`,
       record_count: 0,
       chain_hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
     };

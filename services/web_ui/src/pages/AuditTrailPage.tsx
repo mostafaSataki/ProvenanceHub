@@ -81,11 +81,22 @@ export function AuditTrailPage({ externalSearch = '' }: AuditTrailPageProps) {
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const handleExport = async () => {
+  const handleExport = async (format: 'jsonl' | 'csv' = 'jsonl') => {
     setIsExporting(true);
     try {
-      const res = await api.exportAuditLogs();
-      setExportNotice(`Exported ${res.record_count} records. Cryptographic root SHA: ${res.chain_hash.slice(0, 16)}...`);
+      const res = await api.exportAuditLogs(format);
+      if (res.content !== undefined) {
+        const blob = new Blob([res.content], {
+          type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/x-ndjson;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `provenancehub-audit.${format}`;
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+      setExportNotice(`Exported ${res.record_count} records (${format.toUpperCase()}). SHA-256: ${res.chain_hash.slice(0, 16)}...`);
       setTimeout(() => setExportNotice(null), 6000);
       await loadData();
     } finally {
@@ -523,12 +534,31 @@ export function AuditTrailPage({ externalSearch = '' }: AuditTrailPageProps) {
                   gap: '0.4rem',
                   cursor: 'pointer',
                 }}
-                onClick={handleExport}
+                onClick={() => handleExport('jsonl')}
                 disabled={isExporting}
                 id="btn-export-audit-chain"
               >
                 <Download size={14} />
-                <span>{isExporting ? 'Exporting...' : 'Export Chain'}</span>
+                <span>{isExporting ? 'Exporting...' : 'Export JSONL'}</span>
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{
+                  height: '36px',
+                  borderRadius: '9999px',
+                  padding: '0 0.9rem',
+                  fontSize: '0.8rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  cursor: 'pointer',
+                }}
+                onClick={() => handleExport('csv')}
+                disabled={isExporting}
+                id="btn-export-audit-csv"
+              >
+                <Download size={14} />
+                <span>CSV</span>
               </button>
             </div>
           </div>

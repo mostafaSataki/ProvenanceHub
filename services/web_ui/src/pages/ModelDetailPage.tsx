@@ -1121,14 +1121,52 @@ export function ModelDetailPage({
                     </span>
                   )}
                 </div>
-                <button
-                  className="btn btn-secondary"
-                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-                  onClick={() => openAttachProvenanceModal(selectedVersion)}
-                >
-                  <Link2 size={13} />
-                  <span>{selectedVersion.training_run_id ? 'Edit Git / Run Link' : 'Link Git / Training Run'}</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                    onClick={async () => {
+                      const exported = await api.exportLineage(selectedVersion.id, 'cyclonedx');
+                      const text = JSON.stringify(exported.content, null, 2);
+                      const blob = new Blob([text], { type: 'application/vnd.cyclonedx+json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${currentModel.name}-v${selectedVersion.version_tag}.cdx.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>CycloneDX ML-BOM</span>
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                    onClick={async () => {
+                      const exported = await api.exportLineage(selectedVersion.id, 'mermaid');
+                      const text = typeof exported.content === 'string' ? exported.content : JSON.stringify(exported.content, null, 2);
+                      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${currentModel.name}-v${selectedVersion.version_tag}-lineage.mmd`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>Mermaid DAG</span>
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                    onClick={() => openAttachProvenanceModal(selectedVersion)}
+                  >
+                    <Link2 size={13} />
+                    <span>{selectedVersion.training_run_id ? 'Edit Git / Run Link' : 'Link Git / Training Run'}</span>
+                  </button>
+                </div>
               </div>
 
               <LineageGraph
