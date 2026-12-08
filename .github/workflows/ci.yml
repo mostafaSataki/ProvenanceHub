@@ -39,8 +39,10 @@ jobs:
 
       - name: Run Mypy type check
         run: |
-          mypy --explicit-package-bases \
+          mypy --explicit-package-bases --follow-imports=silent \
             services/platform_api/src/mcp \
+            services/platform_api/src/api/v1/lineage.py \
+            services/platform_api/src/api/v1/audit.py \
             sdk/python/src/provenance_hub/cli.py \
             sdk/python/src/provenance_hub/mcp_bridge.py
 

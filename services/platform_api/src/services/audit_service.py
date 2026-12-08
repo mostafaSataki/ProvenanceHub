@@ -110,8 +110,9 @@ class AuditService:
     @staticmethod
     def _enforce_auditor_role(current_user: User) -> None:
         if current_user.role not in (UserRole.ADMIN, UserRole.AUDITOR):
+            role_label = getattr(current_user.role, "value", current_user.role)
             raise ForbiddenError(
-                f"User '{current_user.username}' with role '{current_user.role.value}' "
+                f"User '{current_user.username}' with role '{role_label}' "
                 "is not authorized to inspect audit logs. Requires ADMIN or AUDITOR role."
             )
 
