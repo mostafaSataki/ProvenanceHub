@@ -24,7 +24,7 @@ jobs:
 
       - name: Run Ruff lint
         run: |
-          ruff check \
+          python -m ruff check \
             services/platform_api/src/mcp \
             services/platform_api/src/api/v1/lineage.py \
             services/platform_api/src/api/v1/audit.py \
@@ -39,7 +39,7 @@ jobs:
 
       - name: Run Mypy type check
         run: |
-          mypy --explicit-package-bases --follow-imports=silent --no-warn-return-any \
+          python -m mypy --explicit-package-bases --follow-imports=silent --no-warn-return-any \
             services/platform_api/src/mcp \
             services/platform_api/src/api/v1/lineage.py \
             services/platform_api/src/api/v1/audit.py \
@@ -48,7 +48,7 @@ jobs:
 
       - name: Run unit, MCP, and SDK tests
         run: |
-          pytest \
+          python -m pytest \
             tests/test_sanity.py \
             services/platform_api/tests/unit \
             services/platform_api/tests/api/test_mcp_integration.py \
