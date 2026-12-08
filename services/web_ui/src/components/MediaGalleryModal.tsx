@@ -79,9 +79,16 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
   );
 
   useEffect(() => {
-    if (isOpen) {
-      fetchGallery();
-    }
+    if (!isOpen) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        void fetchGallery();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [isOpen, fetchGallery]);
 
   // Handle escape key

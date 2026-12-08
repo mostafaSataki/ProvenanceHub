@@ -37,24 +37,39 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
   const [successCreated, setSuccessCreated] = useState<Project | null>(null);
 
   useEffect(() => {
+    let active = true;
     if (!isOpen) {
-      setError(null);
-      setSuccessCreated(null);
-      return;
+      Promise.resolve().then(() => {
+        if (!active) return;
+        setError(null);
+        setSuccessCreated(null);
+      });
+      return () => {
+        active = false;
+      };
     }
 
-    setLoadingTeams(true);
+    Promise.resolve().then(() => {
+      if (active) setLoadingTeams(true);
+    });
     api.getTeams()
       .then((items) => {
+        if (!active) return;
         setTeams(items);
-        if (items.length > 0 && !selectedTeamId) {
-          setSelectedTeamId(defaultTeamId || items[0].id);
+        if (items.length > 0) {
+          setSelectedTeamId((prev) => prev || defaultTeamId || items[0].id);
         }
       })
       .catch((err) => {
         console.warn('Failed to load teams', err);
       })
-      .finally(() => setLoadingTeams(false));
+      .finally(() => {
+        if (active) setLoadingTeams(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [isOpen, defaultTeamId]);
 
   if (!isOpen) return null;

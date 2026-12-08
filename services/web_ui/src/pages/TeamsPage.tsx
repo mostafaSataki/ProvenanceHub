@@ -94,19 +94,30 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({
 
   // Sync external search
   useEffect(() => {
-    if (externalSearch) {
-      setSearchQuery(externalSearch);
-    }
+    if (!externalSearch) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setSearchQuery(externalSearch);
+    });
+    return () => {
+      active = false;
+    };
   }, [externalSearch]);
 
   // Sync external create trigger
   useEffect(() => {
-    if (onOpenCreateExternal) {
+    if (!onOpenCreateExternal) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       setIsCreateModalOpen(true);
       if (onResetOpenCreateExternal) {
         onResetOpenCreateExternal();
       }
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [onOpenCreateExternal, onResetOpenCreateExternal]);
 
   // Load all initial data
@@ -146,7 +157,15 @@ export const TeamsPage: React.FC<TeamsPageProps> = ({
   };
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        void loadData();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Filtered Teams

@@ -30,12 +30,18 @@ export const EditTeamModal: React.FC<EditTeamModalProps> = ({
   const [success, setSuccess] = useState(false);
 
   useEffect(() => {
-    if (team) {
+    if (!team) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       setName(team.name || '');
       setDescription(team.description || '');
       setError(null);
       setSuccess(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [team, isOpen]);
 
   if (!isOpen || !team) return null;

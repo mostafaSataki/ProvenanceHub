@@ -67,14 +67,20 @@ export const ManageTeamsModal: React.FC<ManageTeamsModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      loadTeams();
+    if (!isOpen) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      void loadTeams();
       setIsCreating(false);
       setEditingTeamId(null);
       setConfirmDeleteId(null);
       setActionError(null);
       setActionSuccess(null);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   const showSuccess = (msg: string) => {

@@ -11,7 +11,7 @@ export interface EditArchitectureModalProps {
   onSuccess: (updatedModel: Model) => void;
 }
 
-export const PRESET_ARCHITECTURE_FAMILIES = [
+const PRESET_ARCHITECTURE_FAMILIES = [
   'TrOCR',
   'Vision Transformer',
   'VisionEncoderDecoderModel',
@@ -63,7 +63,10 @@ export function EditArchitectureModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (model && isOpen) {
+    if (!model || !isOpen) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       const currentFamily = model.architecture_family || model.architecture || 'Transformer';
       const isKnownPreset = PRESET_ARCHITECTURE_FAMILIES.includes(currentFamily);
 
@@ -83,7 +86,10 @@ export function EditArchitectureModal({
       setErrorMessage(null);
       setSuccessMessage(null);
       setIsSubmitting(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [model, isOpen]);
 
   if (!isOpen || !model) return null;
