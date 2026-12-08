@@ -734,3 +734,15 @@ class ProvenanceHubClient:
             f"/api/v1/models/{model_id}",
             json={"model_card": model_card, "updated_at": updated_at},
         )
+
+    def export_lineage(
+        self,
+        model_version_id: str | uuid.UUID,
+        export_format: str = "bundle",
+    ) -> dict[str, Any]:
+        """Export backward lineage as cyclonedx, mermaid, or bundle."""
+        return self._request(
+            "GET",
+            f"/api/v1/lineage/export/{model_version_id}",
+            params={"format": export_format},
+        )

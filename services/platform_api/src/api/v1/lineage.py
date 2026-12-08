@@ -2,11 +2,15 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from services.platform_api.src.api.deps import get_current_user, get_lineage_service
 from services.platform_api.src.models.user import User
-from services.platform_api.src.schemas.lineage import LineageGraphResponse
+from services.platform_api.src.schemas.lineage import (
+    LineageExportFormat,
+    LineageExportResponse,
+    LineageGraphResponse,
+)
 from services.platform_api.src.services.lineage_service import LineageService
 
 router = APIRouter(tags=["Lineage"])
@@ -56,3 +60,25 @@ async def trace_forward(
 ) -> LineageGraphResponse:
     """Trace forward graph provenance to all downstream training runs, models, evaluations, and approvals."""
     return await service.trace_dataset_version_forward(dataset_version_id=dataset_version_id)
+
+
+@router.get(
+    "/lineage/export/{model_version_id}",
+    response_model=LineageExportResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Export model version lineage as CycloneDX ML-BOM, Mermaid DAG, or Provenance Bundle",
+)
+async def export_lineage(
+    model_version_id: uuid.UUID,
+    format: LineageExportFormat = Query(
+        LineageExportFormat.BUNDLE,
+        description="Export format: cyclonedx, mermaid, or bundle",
+    ),
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> LineageExportResponse:
+    """Export deterministic backward lineage with SHA-256 digest."""
+    return await service.export_model_version_lineage(
+        model_version_id=model_version_id,
+        export_format=format,
+    )

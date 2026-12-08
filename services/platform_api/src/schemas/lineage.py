@@ -192,3 +192,23 @@ class LineageGraphResponse(BaseModel):
     reproducibility: ReproducibilityPackage | None = Field(
         None, description="Reproducibility assessment (for model backward lineage)"
     )
+
+
+class LineageExportFormat(enum.StrEnum):
+    """Supported portable export formats for model lineage."""
+
+    CYCLONEDX = "cyclonedx"
+    MERMAID = "mermaid"
+    BUNDLE = "bundle"
+
+
+class LineageExportResponse(BaseModel):
+    """Portable lineage export payload with deterministic SHA-256 digest."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    model_version_id: uuid.UUID
+    format: LineageExportFormat
+    content_type: str
+    digest_sha256: str = Field(..., description="Deterministic SHA-256 digest of exported content")
+    content: dict[str, Any] | str = Field(..., description="Exported CycloneDX, Mermaid, or Bundle")

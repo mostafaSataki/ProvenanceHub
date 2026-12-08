@@ -15,6 +15,7 @@ from services.platform_api.src.schemas.approval import ApprovalRead
 from services.platform_api.src.schemas.audit import AuditEventRead
 from services.platform_api.src.schemas.dataset import DatasetRead, DatasetVersionRead
 from services.platform_api.src.schemas.evaluation import EvaluationListItem
+from services.platform_api.src.schemas.lineage import LineageExportFormat
 from services.platform_api.src.schemas.model import ModelListItem, ModelRead, ModelVersionRead
 from services.platform_api.src.schemas.run import TrainingRunRead
 from services.platform_api.src.schemas.team import ProjectRead
@@ -387,6 +388,41 @@ def register_read_tools(mcp: MCPServer) -> None:
 
         return await run_mcp_operation(
             tool_name="trace_lineage_backward",
+            required_scope=MCP_SCOPE_READ,
+            audit_action=AuditAction.LOGIN,
+            resource_type="Lineage",
+            resource_id=model_version_id,
+            handler=_op,
+        )
+
+    @mcp.tool(
+        name="export_lineage_bundle",
+        description=(
+            "Export backward lineage for a model_version_id as CycloneDX 1.5 ML-BOM ('cyclonedx'), "
+            "Mermaid DAG ('mermaid'), or deterministic provenance bundle ('bundle')."
+        ),
+    )
+    async def export_lineage_bundle(
+        model_version_id: str,
+        format: str = "bundle",
+    ) -> dict[str, Any]:
+        parsed_mv_id = uuid.UUID(model_version_id)
+        parsed_format = LineageExportFormat(format.lower())
+
+        async def _op(session: AsyncSession, ctx: McpAuthContext) -> dict[str, Any]:
+            model_service = ModelService(session)
+            mv = await model_service.get_model_version(parsed_mv_id)
+            await model_service.get_model(mv.model_id, current_user=ctx.user)
+
+            lineage_service = LineageService(session)
+            exported = await lineage_service.export_model_version_lineage(
+                model_version_id=parsed_mv_id,
+                export_format=parsed_format,
+            )
+            return exported.model_dump(mode="json")
+
+        return await run_mcp_operation(
+            tool_name="export_lineage_bundle",
             required_scope=MCP_SCOPE_READ,
             audit_action=AuditAction.LOGIN,
             resource_type="Lineage",

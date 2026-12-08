@@ -1,6 +1,9 @@
 """Lineage query service for provenance graph traversal and reproducibility verification."""
 
+import hashlib
+import json
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -22,6 +25,8 @@ from services.platform_api.src.schemas.lineage import (
     GitCommitRef,
     LineageEdge,
     LineageEdgeType,
+    LineageExportFormat,
+    LineageExportResponse,
     LineageGraphResponse,
     LineageNode,
     LineageNodeType,
@@ -673,4 +678,212 @@ class LineageService:
             nodes=list(nodes_map.values()),
             edges=list(edges_map.values()),
             reproducibility=None,
+        )
+
+    @staticmethod
+    def _compute_digest(payload: dict[str, Any] | str) -> str:
+        """Compute deterministic SHA-256 hex digest of an exported lineage artifact."""
+        raw = (
+            payload.encode("utf-8")
+            if isinstance(payload, str)
+            else json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode(
+                "utf-8"
+            )
+        )
+        return hashlib.sha256(raw).hexdigest()
+
+    @staticmethod
+    def _to_mermaid(graph: LineageGraphResponse) -> str:
+        """Render a LineageGraphResponse as a Mermaid flowchart LR diagram."""
+        lines = ["flowchart LR"]
+        id_map: dict[str, str] = {}
+        for idx, node in enumerate(sorted(graph.nodes, key=lambda n: n.id)):
+            safe_id = f"n{idx}"
+            id_map[node.id] = safe_id
+            escaped_label = f"{node.type.value}: {node.label}".replace('"', "'")
+            lines.append(f'    {safe_id}["{escaped_label}"]')
+
+        for edge in sorted(graph.edges, key=lambda e: (e.source, e.target, e.type.value)):
+            src = id_map.get(edge.source)
+            dst = id_map.get(edge.target)
+            if src and dst:
+                lines.append(f'    {src} -->|"{edge.type.value}"| {dst}')
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _to_cyclonedx(
+        mv: ModelVersion, graph: LineageGraphResponse
+    ) -> dict[str, Any]:
+        """Build a CycloneDX 1.5 ML-BOM JSON document from backward lineage."""
+        repro = graph.reproducibility
+        model_name = mv.model.name if mv.model else "unknown-model"
+        root_ref = f"model_version:{mv.id}"
+
+        primary_component: dict[str, Any] = {
+            "type": "machine-learning-model",
+            "bom-ref": root_ref,
+            "name": model_name,
+            "version": mv.version_tag,
+            "properties": [
+                {"name": "provenancehub:model_version_id", "value": str(mv.id)},
+                {"name": "provenancehub:lifecycle_state", "value": mv.lifecycle_state.value},
+            ],
+        }
+        if mv.weights_checksum_sha256:
+            primary_component["hashes"] = [
+                {"alg": "SHA-256", "content": mv.weights_checksum_sha256}
+            ]
+
+        if repro and repro.evaluation:
+            metrics_list = []
+            for ev in repro.evaluation:
+                for metric_name, metric_val in sorted(ev.metrics.items()):
+                    metrics_list.append(
+                        {
+                            "type": f"{ev.eval_type}:{metric_name}",
+                            "value": str(metric_val),
+                        }
+                    )
+            if metrics_list:
+                primary_component["modelCard"] = {
+                    "quantitativeAnalysis": {"performanceMetrics": metrics_list}
+                }
+
+        components: list[dict[str, Any]] = []
+        for node in sorted(graph.nodes, key=lambda n: n.id):
+            if node.id == root_ref:
+                continue
+            comp_type = "library"
+            if node.type == LineageNodeType.MODEL_VERSION:
+                comp_type = "machine-learning-model"
+            elif node.type == LineageNodeType.DATASET_VERSION:
+                comp_type = "data"
+            elif node.type in (LineageNodeType.TRAINING_RUN, LineageNodeType.SOURCE_CODE):
+                comp_type = "application"
+
+            comp: dict[str, Any] = {
+                "type": comp_type,
+                "bom-ref": node.id,
+                "name": node.label,
+            }
+            checksum = node.properties.get("checksum_sha256") or node.properties.get(
+                "weights_checksum_sha256"
+            )
+            if checksum:
+                comp["hashes"] = [{"alg": "SHA-256", "content": str(checksum)}]
+            if node.type == LineageNodeType.SOURCE_CODE and node.properties.get("git_repo_url"):
+                comp["externalReferences"] = [
+                    {
+                        "type": "vcs",
+                        "url": str(node.properties["git_repo_url"]),
+                        "comment": f"commit:{node.properties.get('git_commit_hash', '')}",
+                    }
+                ]
+            components.append(comp)
+
+        dep_map: dict[str, list[str]] = {}
+        for edge in graph.edges:
+            dep_map.setdefault(edge.target, []).append(edge.source)
+        dependencies = [
+            {"ref": ref, "dependsOn": sorted(set(deps))}
+            for ref, deps in sorted(dep_map.items())
+        ]
+
+        properties = []
+        if repro is not None:
+            properties.extend(
+                [
+                    {
+                        "name": "provenancehub:is_reproducible",
+                        "value": str(repro.is_reproducible).lower(),
+                    },
+                    {
+                        "name": "provenancehub:missing_elements",
+                        "value": ",".join(repro.missing_elements),
+                    },
+                ]
+            )
+            if repro.approval:
+                properties.append(
+                    {
+                        "name": "provenancehub:approval_decision",
+                        "value": repro.approval.decision,
+                    }
+                )
+
+        return {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, root_ref)}",
+            "version": 1,
+            "metadata": {
+                "timestamp": datetime.now(UTC).isoformat(),
+                "tools": [
+                    {
+                        "vendor": "ProvenanceHub",
+                        "name": "ProvenanceHub Lineage Exporter",
+                        "version": "0.1.0",
+                    }
+                ],
+                "component": primary_component,
+            },
+            "components": components,
+            "dependencies": dependencies,
+            "properties": properties,
+        }
+
+    @staticmethod
+    def _to_bundle(mv: ModelVersion, graph: LineageGraphResponse) -> dict[str, Any]:
+        """Build a deterministic JSON provenance bundle for offline air-gapped verification."""
+        return {
+            "schema_version": "1.0",
+            "model_id": str(mv.model_id),
+            "model_version_id": str(mv.id),
+            "version_tag": mv.version_tag,
+            "root_id": graph.root_id,
+            "direction": graph.direction,
+            "reproducibility": (
+                graph.reproducibility.model_dump(mode="json")
+                if graph.reproducibility is not None
+                else None
+            ),
+            "nodes": [
+                n.model_dump(mode="json") for n in sorted(graph.nodes, key=lambda item: item.id)
+            ],
+            "edges": [
+                e.model_dump(mode="json")
+                for e in sorted(
+                    graph.edges, key=lambda item: (item.source, item.target, item.type.value)
+                )
+            ],
+        }
+
+    async def export_model_version_lineage(
+        self,
+        model_version_id: uuid.UUID,
+        export_format: LineageExportFormat = LineageExportFormat.BUNDLE,
+    ) -> LineageExportResponse:
+        """Export backward lineage for a model version in CycloneDX, Mermaid, or Bundle format."""
+        mv = await self._fetch_model_version_with_relations(model_version_id)
+        if not mv:
+            raise EntityNotFoundError(f"ModelVersion with ID {model_version_id} does not exist.")
+
+        graph = await self.trace_model_version_backward(model_version_id, preloaded_mv=mv)
+
+        if export_format == LineageExportFormat.CYCLONEDX:
+            content: dict[str, Any] | str = self._to_cyclonedx(mv, graph)
+            content_type = "application/vnd.cyclonedx+json"
+        elif export_format == LineageExportFormat.MERMAID:
+            content = self._to_mermaid(graph)
+            content_type = "text/vnd.mermaid"
+        else:
+            content = self._to_bundle(mv, graph)
+            content_type = "application/json"
+
+        return LineageExportResponse(
+            model_version_id=mv.id,
+            format=export_format,
+            content_type=content_type,
+            digest_sha256=self._compute_digest(content),
+            content=content,
         )
