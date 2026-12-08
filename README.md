@@ -1,5 +1,6 @@
 # ProvenanceHub
 
+[![CI](https://github.com/mostafaSataki/ProvenanceHub/actions/workflows/ci.yml/badge.svg)](https://github.com/mostafaSataki/ProvenanceHub/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](services/platform_api/src/main.py)
@@ -15,8 +16,9 @@
 - **Official Model Registry & Model Cards:** Versioned model catalog (`official-models`) with SHA-256 verification, lifecycle state transitions, Markdown Model Cards, media gallery storage, and optimistic concurrency (`updated_at` / HTTP 409).
 - **Versioned Datasets (`lakeFS` + `RustFS`):** Git-like dataset branching, immutable commits, bounded multipart uploads, and presigned S3 URLs (zero in-memory binary streaming through the API).
 - **Experiment & Evaluation Tracking (`MLflow`):** Integrated training run telemetry, automated quality-gate threshold checks, and reproducible run linkage.
-- **Deterministic Lineage DAG:** Backward and forward provenance tracing across Git commits, `lakeFS` dataset commits, `MLflow` training runs, model versions, evaluations, and approvals.
-- **RBAC, Multi-Team Isolation & Audit Trail:** Project-level permissions, `JWT` and scoped `sov_` personal API tokens, and an immutable `audit_events` log.
+- **Deterministic Lineage DAG & Portable Exports:** Backward and forward provenance tracing across Git commits, `lakeFS` dataset commits, `MLflow` training runs, model versions, evaluations, and approvals — with deterministic export to **CycloneDX 1.5 ML-BOM**, **Mermaid DAG**, and SHA-256 **Provenance Bundles**.
+- **Model Version Comparison & CI Governance CLI:** Side-by-side metric deltas and provenance diffs (`GET /api/v1/models/{id}/compare`), plus the `provenance-hub` CLI for local SHA-256 artifact verification and CI/CD approval gate checks.
+- **RBAC, Multi-Team Isolation & Verifiable Audit Trail:** Project-level permissions, `JWT` and scoped `sov_` personal API tokens, an immutable `audit_events` log, and `JSONL`/`CSV` audit exports with `X-Audit-Export-SHA256` integrity headers.
 - **Model Context Protocol (MCP):** Built-in Streamable HTTP MCP server (`/api/v1/mcp`) and local `stdio` SDK bridge (`provenance-hub-mcp`) with strict Bearer auth, token scopes (`mcp:read`, `mcp:write`, `mcp:governance`), Origin checks, and audit logging.
 
 ---
@@ -150,6 +152,27 @@ ProvenanceHub supports both **Streamable HTTP** (`/api/v1/mcp`) and a local **`s
 
 - All MCP calls require a valid `Bearer` JWT or scoped `sov_` personal API token (`mcp:read`, `mcp:write`, `mcp:governance`).
 - Governance approval/promotion mutations via MCP are disabled by default (`MCP_ALLOW_GOVERNANCE_MUTATIONS=false`).
+
+---
+
+## CLI & Governance Exports
+
+The Python SDK installs the `provenance-hub` CLI for developer workflows and CI/CD pipelines:
+
+```bash
+# Export backward lineage as CycloneDX 1.5 ML-BOM or Mermaid DAG
+provenance-hub lineage export <model_version_id> --format cyclonedx --output model.cdx.json
+provenance-hub lineage export <model_version_id> --format mermaid --output lineage.mmd
+
+# Compare two versions of a model (metric deltas, hyperparameters, Git/dataset provenance)
+provenance-hub compare <model_id> --base <base_version_id> --target <target_version_id>
+
+# Verify local model weights SHA-256 against the registry
+provenance-hub verify-artifact ./weights.safetensors --model-version <model_version_id>
+
+# Enforce approval, evaluation, and reproducibility gates in CI/CD (exits non-zero on failure)
+provenance-hub gate-check <model_version_id> --require-reproducible
+```
 
 ---
 
