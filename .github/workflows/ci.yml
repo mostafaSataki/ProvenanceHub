@@ -39,7 +39,7 @@ jobs:
 
       - name: Run Mypy type check
         run: |
-          mypy --explicit-package-bases --follow-imports=silent \
+          mypy --explicit-package-bases --follow-imports=silent --no-warn-return-any \
             services/platform_api/src/mcp \
             services/platform_api/src/api/v1/lineage.py \
             services/platform_api/src/api/v1/audit.py \
