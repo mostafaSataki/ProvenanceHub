@@ -32,6 +32,7 @@ dependencies = [
 ]
 
 [project.scripts]
+provenance-hub = "provenance_hub.cli:main"
 provenance-hub-mcp = "provenance_hub.mcp_bridge:main"
 
 [project.optional-dependencies]

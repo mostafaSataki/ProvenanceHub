@@ -390,6 +390,10 @@ class ProvenanceHubClient:
         """Retrieve model details via GET /api/v1/models/{id}."""
         return self._request("GET", f"/api/v1/models/{model_id}")
 
+    def get_model_version(self, version_id: str | uuid.UUID) -> dict[str, Any]:
+        """Retrieve model version details via GET /api/v1/model-versions/{id}."""
+        return self._request("GET", f"/api/v1/model-versions/{version_id}")
+
     def list_models(
         self,
         project_id: str | uuid.UUID | None = None,
