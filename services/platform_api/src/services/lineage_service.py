@@ -1,0 +1,676 @@
+"""Lineage query service for provenance graph traversal and reproducibility verification."""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from services.platform_api.src.core.exceptions import EntityNotFoundError
+from services.platform_api.src.models.approval import Approval, Promotion
+from services.platform_api.src.models.dataset import DatasetVersion
+from services.platform_api.src.models.enums import ApprovalDecision
+from services.platform_api.src.models.evaluation import Evaluation
+from services.platform_api.src.models.experiment import TrainingRun
+from services.platform_api.src.models.model import ModelVersion
+from services.platform_api.src.schemas.lineage import (
+    ApprovalRef,
+    BaseModelRef,
+    DatasetVersionRef,
+    EvaluationRef,
+    GitCommitRef,
+    LineageEdge,
+    LineageEdgeType,
+    LineageGraphResponse,
+    LineageNode,
+    LineageNodeType,
+    ReproducibilityPackage,
+    TrainingRunRef,
+)
+
+
+class LineageService:
+    """Service providing backward and forward graph lineage and reproducibility verification."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def _fetch_model_version_with_relations(
+        self, model_version_id: uuid.UUID
+    ) -> ModelVersion | None:
+        """Fetch model version with all provenance relations pre-loaded."""
+        stmt = (
+            select(ModelVersion)
+            .where(ModelVersion.id == model_version_id)
+            .options(
+                selectinload(ModelVersion.model),
+                selectinload(ModelVersion.base_model_version).selectinload(ModelVersion.model),
+                selectinload(ModelVersion.training_run)
+                .selectinload(TrainingRun.dataset_version)
+                .selectinload(DatasetVersion.dataset),
+                selectinload(ModelVersion.training_run)
+                .selectinload(TrainingRun.base_model_version)
+                .selectinload(ModelVersion.model),
+                selectinload(ModelVersion.evaluations)
+                .selectinload(Evaluation.eval_dataset_version)
+                .selectinload(DatasetVersion.dataset),
+                selectinload(ModelVersion.approval),
+                selectinload(ModelVersion.promotions),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def _fetch_dataset_version_with_relations(
+        self, dataset_version_id: uuid.UUID
+    ) -> DatasetVersion | None:
+        """Fetch dataset version with dataset and provenance pre-loaded."""
+        stmt = (
+            select(DatasetVersion)
+            .where(DatasetVersion.id == dataset_version_id)
+            .options(
+                selectinload(DatasetVersion.dataset),
+                selectinload(DatasetVersion.source_model_version).selectinload(ModelVersion.model),
+                selectinload(DatasetVersion.generation_run),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    def _create_model_node(self, mv: ModelVersion) -> LineageNode:
+        """Create a graph node for a ModelVersion."""
+        node_id = f"model_version:{mv.id}"
+        model_name = mv.model.name if mv.model else "Model"
+        props = {
+            "model_id": str(mv.model_id),
+            "model_version_id": str(mv.id),
+            "model_name": model_name,
+            "version_tag": mv.version_tag,
+            "weights_checksum_sha256": mv.weights_checksum_sha256,
+            "lifecycle_state": mv.lifecycle_state.value,
+            "storage_uri": mv.storage_uri,
+        }
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.MODEL_VERSION,
+            label=f"{model_name}:{mv.version_tag}",
+            properties=props,
+        )
+
+    def _create_dataset_node(self, dv: DatasetVersion) -> LineageNode:
+        """Create a graph node for a DatasetVersion."""
+        node_id = f"dataset_version:{dv.id}"
+        dataset_name = dv.dataset.name if dv.dataset else "Dataset"
+        props = {
+            "dataset_id": str(dv.dataset_id),
+            "dataset_version_id": str(dv.id),
+            "dataset_name": dataset_name,
+            "version_tag": dv.version_tag,
+            "lakefs_repo": dv.lakefs_repo,
+            "lakefs_branch": dv.lakefs_branch,
+            "lakefs_commit_id": dv.lakefs_commit_id,
+            "storage_uri": dv.storage_uri,
+            "checksum_sha256": dv.checksum_sha256,
+        }
+        if dv.source_model_version_id:
+            props["source_model_version_id"] = str(dv.source_model_version_id)
+        if dv.generation_run_id:
+            props["generation_run_id"] = str(dv.generation_run_id)
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.DATASET_VERSION,
+            label=f"{dataset_name}:{dv.version_tag}",
+            properties=props,
+        )
+
+    def _create_training_run_node(self, tr: TrainingRun) -> LineageNode:
+        """Create a graph node for a TrainingRun."""
+        node_id = f"training_run:{tr.id}"
+        clean_name = tr.run_name or "training-run"
+        if clean_name.lower().startswith("run-") or clean_name.lower().startswith("run_"):
+            clean_name = clean_name[4:]
+        elif clean_name.lower().startswith("run "):
+            clean_name = clean_name[4:]
+        label = f"Run {clean_name}"
+
+        mlflow_id = tr.mlflow_run_id or str(tr.id)[:10]
+
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.TRAINING_RUN,
+            label=label,
+            properties={
+                "training_run_id": str(tr.id),
+                "run_name": tr.run_name,
+                "mlflow_run_id": mlflow_id,
+                "status": tr.status.value,
+                "hyperparameters": tr.hyperparameters,
+                "training_config": tr.training_config,
+                "metrics": tr.metrics,
+            },
+        )
+
+    def _create_source_code_node(self, tr: TrainingRun) -> LineageNode:
+        """Create a graph node for Git source code commit."""
+        node_id = f"source_code:{tr.git_repo_url}#{tr.git_commit_hash}"
+        commit_short = tr.git_commit_hash[:8] if tr.git_commit_hash else "unknown"
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.SOURCE_CODE,
+            label=f"Git Commit {commit_short}",
+            properties={
+                "git_repo_url": tr.git_repo_url,
+                "git_commit_hash": tr.git_commit_hash,
+                "git_branch": tr.git_branch,
+            },
+        )
+
+    def _create_evaluation_node(self, ev: Evaluation) -> LineageNode:
+        """Create a graph node for an Evaluation."""
+        node_id = f"evaluation:{ev.id}"
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.EVALUATION,
+            label=f"Eval {ev.eval_type} ({ev.status.value})",
+            properties={
+                "evaluation_id": str(ev.id),
+                "eval_type": ev.eval_type,
+                "status": ev.status.value,
+                "metrics": ev.metrics,
+                "thresholds": ev.thresholds,
+                "evaluator_id": str(ev.evaluator_id),
+                "report_artifact_uri": ev.report_artifact_uri,
+            },
+        )
+
+    def _create_approval_node(self, app: Approval) -> LineageNode:
+        """Create a graph node for an Approval."""
+        node_id = f"approval:{app.id}"
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.APPROVAL,
+            label=f"Approval ({app.decision.value})",
+            properties={
+                "approval_id": str(app.id),
+                "decision": app.decision.value,
+                "approver_id": str(app.approver_id) if app.approver_id else None,
+                "decided_at": app.decided_at.isoformat() if app.decided_at else None,
+                "decision_notes": app.decision_notes,
+            },
+        )
+
+    def _create_promotion_node(self, p: Promotion) -> LineageNode:
+        """Create a graph node for a Promotion/Deployment."""
+        node_id = f"deployment:{p.id}"
+        return LineageNode(
+            id=node_id,
+            type=LineageNodeType.DEPLOYMENT,
+            label=f"Promotion to {p.to_stage.value}",
+            properties={
+                "promotion_id": str(p.id),
+                "from_stage": p.from_stage.value,
+                "to_stage": p.to_stage.value,
+                "promoted_by": str(p.promoted_by),
+                "promoted_at": p.promoted_at.isoformat() if p.promoted_at else None,
+            },
+        )
+
+    async def _traverse_backward_recursive(
+        self,
+        mv: ModelVersion,
+        nodes_map: dict[str, LineageNode],
+        edges_map: dict[tuple[str, str, LineageEdgeType], LineageEdge],
+        visited_mv_ids: set[uuid.UUID],
+    ) -> None:
+        """Recursively traverse backward dependencies for a ModelVersion."""
+        if mv.id in visited_mv_ids:
+            return
+        visited_mv_ids.add(mv.id)
+
+        # 1. Model Version node
+        mv_node = self._create_model_node(mv)
+        nodes_map[mv_node.id] = mv_node
+
+        # 2. Approval
+        if mv.approval:
+            app_node = self._create_approval_node(mv.approval)
+            nodes_map[app_node.id] = app_node
+            edge_key = (mv_node.id, app_node.id, LineageEdgeType.APPROVED_BY)
+            edges_map[edge_key] = LineageEdge(
+                source=mv_node.id,
+                target=app_node.id,
+                type=LineageEdgeType.APPROVED_BY,
+            )
+
+        # 3. Evaluations
+        for ev in mv.evaluations:
+            ev_node = self._create_evaluation_node(ev)
+            nodes_map[ev_node.id] = ev_node
+            edge_key = (mv_node.id, ev_node.id, LineageEdgeType.EVALUATED_BY)
+            edges_map[edge_key] = LineageEdge(
+                source=mv_node.id,
+                target=ev_node.id,
+                type=LineageEdgeType.EVALUATED_BY,
+            )
+
+            # Link eval dataset version if present
+            if ev.eval_dataset_version:
+                edv_node = self._create_dataset_node(ev.eval_dataset_version)
+                nodes_map[edv_node.id] = edv_node
+                edge_eval_ds_key = (edv_node.id, ev_node.id, LineageEdgeType.EVALUATED_WITH)
+                edges_map[edge_eval_ds_key] = LineageEdge(
+                    source=edv_node.id,
+                    target=ev_node.id,
+                    type=LineageEdgeType.EVALUATED_WITH,
+                )
+
+        # 4. Promotions / Deployments
+        for p in mv.promotions:
+            p_node = self._create_promotion_node(p)
+            nodes_map[p_node.id] = p_node
+            p_edge_key = (mv_node.id, p_node.id, LineageEdgeType.PROMOTED_TO)
+            edges_map[p_edge_key] = LineageEdge(
+                source=mv_node.id,
+                target=p_node.id,
+                type=LineageEdgeType.PROMOTED_TO,
+            )
+
+        # 5. Training Run
+        if mv.training_run:
+            tr = mv.training_run
+            tr_node = self._create_training_run_node(tr)
+            nodes_map[tr_node.id] = tr_node
+            edge_tr_key = (tr_node.id, mv_node.id, LineageEdgeType.PRODUCED_MODEL)
+            edges_map[edge_tr_key] = LineageEdge(
+                source=tr_node.id,
+                target=mv_node.id,
+                type=LineageEdgeType.PRODUCED_MODEL,
+            )
+
+            # Source code commit
+            if tr.git_commit_hash:
+                git_node = self._create_source_code_node(tr)
+                nodes_map[git_node.id] = git_node
+                edge_git_key = (git_node.id, tr_node.id, LineageEdgeType.CODE_COMMITTED)
+                edges_map[edge_git_key] = LineageEdge(
+                    source=git_node.id,
+                    target=tr_node.id,
+                    type=LineageEdgeType.CODE_COMMITTED,
+                )
+
+            # Consumed dataset version
+            if tr.dataset_version:
+                dv_node = self._create_dataset_node(tr.dataset_version)
+                nodes_map[dv_node.id] = dv_node
+                edge_dv_key = (dv_node.id, tr_node.id, LineageEdgeType.CONSUMED_DATASET)
+                edges_map[edge_dv_key] = LineageEdge(
+                    source=dv_node.id,
+                    target=tr_node.id,
+                    type=LineageEdgeType.CONSUMED_DATASET,
+                )
+
+                # Link synthetic data generator model if present
+                if tr.dataset_version.source_model_version:
+                    gen_node = self._create_model_node(tr.dataset_version.source_model_version)
+                    nodes_map[gen_node.id] = gen_node
+                    edge_gen_key = (gen_node.id, dv_node.id, LineageEdgeType.PRODUCES_DATASET)
+                    edges_map[edge_gen_key] = LineageEdge(
+                        source=gen_node.id,
+                        target=dv_node.id,
+                        type=LineageEdgeType.PRODUCES_DATASET,
+                    )
+
+        # 6. Base Model (from mv or tr)
+        base_mv = mv.base_model_version or (
+            mv.training_run.base_model_version if mv.training_run else None
+        )
+        if base_mv:
+            # Recursively load and traverse base model version
+            target_id = f"training_run:{mv.training_run.id}" if mv.training_run else mv_node.id
+            base_node_id = f"model_version:{base_mv.id}"
+            edge_type = (
+                LineageEdgeType.BASE_MODEL_USED if mv.training_run else LineageEdgeType.DERIVED_FROM
+            )
+            edge_base_key = (base_node_id, target_id, edge_type)
+            edges_map[edge_base_key] = LineageEdge(
+                source=base_node_id,
+                target=target_id,
+                type=edge_type,
+            )
+
+            if base_mv.id not in visited_mv_ids:
+                # Fully load base model version if needed
+                full_base_mv = await self._fetch_model_version_with_relations(base_mv.id)
+                if full_base_mv:
+                    await self._traverse_backward_recursive(
+                        full_base_mv, nodes_map, edges_map, visited_mv_ids
+                    )
+
+    def _build_reproducibility_package(self, mv: ModelVersion) -> ReproducibilityPackage:
+        """Inspect and construct reproducibility package per TESTS.md Section 17."""
+        base_mv = mv.base_model_version or (
+            mv.training_run.base_model_version if mv.training_run else None
+        )
+        base_model_ref: BaseModelRef | None = None
+        if base_mv:
+            base_model_ref = BaseModelRef(
+                model_version_id=base_mv.id,
+                model_name=base_mv.model.name if base_mv.model else "BaseModel",
+                version_tag=base_mv.version_tag,
+            )
+
+        dataset_version_ref: DatasetVersionRef | None = None
+        dataset_commit: str | None = None
+        if mv.training_run and mv.training_run.dataset_version:
+            dv = mv.training_run.dataset_version
+            dataset_version_ref = DatasetVersionRef(
+                dataset_id=dv.dataset_id,
+                dataset_name=dv.dataset.name if dv.dataset else "Dataset",
+                dataset_version_id=dv.id,
+                version_tag=dv.version_tag,
+                lakefs_repo=dv.lakefs_repo,
+                lakefs_branch=dv.lakefs_branch,
+                lakefs_commit_id=dv.lakefs_commit_id,
+                storage_uri=dv.storage_uri,
+                checksum_sha256=dv.checksum_sha256,
+            )
+            dataset_commit = dv.lakefs_commit_id or dv.checksum_sha256
+
+        git_commit_ref: GitCommitRef | None = None
+        training_configuration: dict[str, Any] | None = None
+        training_run_ref: TrainingRunRef | None = None
+        if mv.training_run:
+            tr = mv.training_run
+            if tr.git_commit_hash:
+                git_commit_ref = GitCommitRef(
+                    git_repo_url=tr.git_repo_url,
+                    git_commit_hash=tr.git_commit_hash,
+                    git_branch=tr.git_branch,
+                )
+            if tr.training_config:
+                training_configuration = tr.training_config
+            training_run_ref = TrainingRunRef(
+                training_run_id=tr.id,
+                run_name=tr.run_name,
+                mlflow_run_id=tr.mlflow_run_id,
+                status=tr.status.value,
+            )
+
+        eval_refs: list[EvaluationRef] = []
+        for ev in mv.evaluations:
+            eval_refs.append(
+                EvaluationRef(
+                    evaluation_id=ev.id,
+                    eval_type=ev.eval_type,
+                    status=ev.status.value,
+                    evaluator_id=ev.evaluator_id,
+                    metrics=ev.metrics,
+                )
+            )
+
+        approval_ref: ApprovalRef | None = None
+        if mv.approval:
+            app = mv.approval
+            approval_ref = ApprovalRef(
+                approval_id=app.id,
+                decision=app.decision.value,
+                approver_id=app.approver_id,
+                decided_at=app.decided_at,
+                decision_notes=app.decision_notes,
+            )
+
+        missing_elements: list[str] = []
+
+        # 1. Base Model
+        has_base = (
+            base_model_ref is not None
+            or bool(mv.metadata_.get("base_model"))
+            or bool(mv.metadata_.get("is_base_model"))
+            or bool(mv.metadata_.get("from_scratch"))
+        )
+        if not has_base:
+            missing_elements.append("Base Model")
+
+        # 2. Dataset Version
+        if not dataset_version_ref:
+            missing_elements.append("Dataset Version")
+
+        # 3. Dataset Commit
+        if not dataset_commit:
+            missing_elements.append("Dataset Commit")
+
+        # 4. Git Commit
+        if not git_commit_ref:
+            missing_elements.append("Git Commit")
+
+        # 5. Training Configuration
+        if not training_configuration:
+            missing_elements.append("Training Configuration")
+
+        # 6. Training Run
+        if not training_run_ref:
+            missing_elements.append("Training Run")
+
+        # 7. Evaluation
+        if not eval_refs or not any(ev.status == "PASSED" for ev in eval_refs):
+            missing_elements.append("Evaluation")
+
+        # 8. Artifact Checksum
+        if not mv.weights_checksum_sha256:
+            missing_elements.append("Artifact Checksum")
+
+        # 9. Approval
+        if not approval_ref or approval_ref.decision != ApprovalDecision.APPROVED.value:
+            missing_elements.append("Approval")
+
+        is_reproducible = len(missing_elements) == 0
+
+        return ReproducibilityPackage(
+            model_version_id=mv.id,
+            version_tag=mv.version_tag,
+            artifact_checksum=mv.weights_checksum_sha256,
+            base_model=base_model_ref,
+            dataset_version=dataset_version_ref,
+            dataset_commit=dataset_commit,
+            git_commit=git_commit_ref,
+            training_configuration=training_configuration,
+            training_run=training_run_ref,
+            evaluation=eval_refs,
+            approval=approval_ref,
+            is_reproducible=is_reproducible,
+            missing_elements=missing_elements,
+        )
+
+    async def trace_model_version_backward(
+        self,
+        model_version_id: uuid.UUID,
+        preloaded_mv: ModelVersion | None = None,
+    ) -> LineageGraphResponse:
+        """Query backward lineage graph and reproducibility for a ModelVersion."""
+        mv = preloaded_mv or await self._fetch_model_version_with_relations(model_version_id)
+        if not mv:
+            raise EntityNotFoundError(f"ModelVersion with ID {model_version_id} does not exist.")
+
+        nodes_map: dict[str, LineageNode] = {}
+        edges_map: dict[tuple[str, str, LineageEdgeType], LineageEdge] = {}
+        visited: set[uuid.UUID] = set()
+
+        await self._traverse_backward_recursive(mv, nodes_map, edges_map, visited)
+
+        reproducibility = self._build_reproducibility_package(mv)
+
+        return LineageGraphResponse(
+            root_id=f"model_version:{mv.id}",
+            root_type=LineageNodeType.MODEL_VERSION,
+            direction="backward",
+            nodes=list(nodes_map.values()),
+            edges=list(edges_map.values()),
+            reproducibility=reproducibility,
+        )
+
+    async def get_model_version_lineage(
+        self, model_id: uuid.UUID, version_id: uuid.UUID
+    ) -> LineageGraphResponse:
+        """Backward lineage traversal ensuring version_id belongs to model_id."""
+        mv = await self._fetch_model_version_with_relations(version_id)
+        if not mv:
+            raise EntityNotFoundError(f"ModelVersion with ID {version_id} does not exist.")
+        if mv.model_id != model_id:
+            raise EntityNotFoundError(
+                f"ModelVersion {version_id} does not belong to Model {model_id}."
+            )
+        return await self.trace_model_version_backward(version_id, preloaded_mv=mv)
+
+    async def trace_dataset_version_forward(
+        self, dataset_version_id: uuid.UUID
+    ) -> LineageGraphResponse:
+        """Query forward lineage graph from a DatasetVersion to all downstream assets."""
+        dv = await self._fetch_dataset_version_with_relations(dataset_version_id)
+        if not dv:
+            raise EntityNotFoundError(
+                f"DatasetVersion with ID {dataset_version_id} does not exist."
+            )
+
+        nodes_map: dict[str, LineageNode] = {}
+        edges_map: dict[tuple[str, str, LineageEdgeType], LineageEdge] = {}
+
+        # 1. Root DatasetVersion node
+        dv_node = self._create_dataset_node(dv)
+        nodes_map[dv_node.id] = dv_node
+
+        # 1b. If synthetically generated, include source generator model
+        if dv.source_model_version:
+            gen_node = self._create_model_node(dv.source_model_version)
+            nodes_map[gen_node.id] = gen_node
+            edges_map[(gen_node.id, dv_node.id, LineageEdgeType.PRODUCES_DATASET)] = LineageEdge(
+                source=gen_node.id,
+                target=dv_node.id,
+                type=LineageEdgeType.PRODUCES_DATASET,
+            )
+
+        # 2. Downstream Training Runs that consumed this dataset version
+        stmt_runs = select(TrainingRun).where(TrainingRun.dataset_version_id == dataset_version_id)
+        runs = (await self.session.execute(stmt_runs)).scalars().all()
+
+        for run in runs:
+            tr_node = self._create_training_run_node(run)
+            nodes_map[tr_node.id] = tr_node
+            edges_map[(dv_node.id, tr_node.id, LineageEdgeType.CONSUMED_DATASET)] = LineageEdge(
+                source=dv_node.id,
+                target=tr_node.id,
+                type=LineageEdgeType.CONSUMED_DATASET,
+            )
+
+            # Code commit for this run
+            if run.git_commit_hash:
+                git_node = self._create_source_code_node(run)
+                nodes_map[git_node.id] = git_node
+                edges_map[(git_node.id, tr_node.id, LineageEdgeType.CODE_COMMITTED)] = LineageEdge(
+                    source=git_node.id,
+                    target=tr_node.id,
+                    type=LineageEdgeType.CODE_COMMITTED,
+                )
+
+            # Query ModelVersions produced by this run
+            stmt_models = (
+                select(ModelVersion)
+                .where(ModelVersion.training_run_id == run.id)
+                .options(
+                    selectinload(ModelVersion.model),
+                    selectinload(ModelVersion.evaluations),
+                    selectinload(ModelVersion.approval),
+                    selectinload(ModelVersion.promotions),
+                )
+            )
+            models = (await self.session.execute(stmt_models)).scalars().all()
+
+            for mv in models:
+                mv_node = self._create_model_node(mv)
+                nodes_map[mv_node.id] = mv_node
+                edges_map[(tr_node.id, mv_node.id, LineageEdgeType.PRODUCED_MODEL)] = LineageEdge(
+                    source=tr_node.id,
+                    target=mv_node.id,
+                    type=LineageEdgeType.PRODUCED_MODEL,
+                )
+
+                # Evaluations of produced model
+                for ev in mv.evaluations:
+                    ev_node = self._create_evaluation_node(ev)
+                    nodes_map[ev_node.id] = ev_node
+                    edges_map[(mv_node.id, ev_node.id, LineageEdgeType.EVALUATED_BY)] = LineageEdge(
+                        source=mv_node.id,
+                        target=ev_node.id,
+                        type=LineageEdgeType.EVALUATED_BY,
+                    )
+
+                # Approval of produced model
+                if mv.approval:
+                    app_node = self._create_approval_node(mv.approval)
+                    nodes_map[app_node.id] = app_node
+                    edges_map[(mv_node.id, app_node.id, LineageEdgeType.APPROVED_BY)] = LineageEdge(
+                        source=mv_node.id,
+                        target=app_node.id,
+                        type=LineageEdgeType.APPROVED_BY,
+                    )
+
+                # Promotions of produced model
+                for p in mv.promotions:
+                    p_node = self._create_promotion_node(p)
+                    nodes_map[p_node.id] = p_node
+                    edges_map[(mv_node.id, p_node.id, LineageEdgeType.PROMOTED_TO)] = LineageEdge(
+                        source=mv_node.id,
+                        target=p_node.id,
+                        type=LineageEdgeType.PROMOTED_TO,
+                    )
+
+                # Child models derived from this model as base
+                stmt_children = (
+                    select(ModelVersion)
+                    .where(ModelVersion.base_model_version_id == mv.id)
+                    .options(selectinload(ModelVersion.model))
+                )
+                children = (await self.session.execute(stmt_children)).scalars().all()
+                for child in children:
+                    child_node = self._create_model_node(child)
+                    nodes_map[child_node.id] = child_node
+                    edges_map[(mv_node.id, child_node.id, LineageEdgeType.DERIVED_FROM)] = (
+                        LineageEdge(
+                            source=mv_node.id,
+                            target=child_node.id,
+                            type=LineageEdgeType.DERIVED_FROM,
+                        )
+                    )
+
+        # 3. Downstream Evaluations that evaluated against this dataset version
+        stmt_evals = (
+            select(Evaluation)
+            .where(Evaluation.eval_dataset_version_id == dataset_version_id)
+            .options(selectinload(Evaluation.model_version).selectinload(ModelVersion.model))
+        )
+        evals = (await self.session.execute(stmt_evals)).scalars().all()
+        for ev in evals:
+            ev_node = self._create_evaluation_node(ev)
+            nodes_map[ev_node.id] = ev_node
+            edges_map[(dv_node.id, ev_node.id, LineageEdgeType.EVALUATED_WITH)] = LineageEdge(
+                source=dv_node.id,
+                target=ev_node.id,
+                type=LineageEdgeType.EVALUATED_WITH,
+            )
+            if ev.model_version:
+                mv_node = self._create_model_node(ev.model_version)
+                nodes_map[mv_node.id] = mv_node
+                edges_map[(mv_node.id, ev_node.id, LineageEdgeType.EVALUATED_BY)] = LineageEdge(
+                    source=mv_node.id,
+                    target=ev_node.id,
+                    type=LineageEdgeType.EVALUATED_BY,
+                )
+
+        return LineageGraphResponse(
+            root_id=dv_node.id,
+            root_type=LineageNodeType.DATASET_VERSION,
+            direction="forward",
+            nodes=list(nodes_map.values()),
+            edges=list(edges_map.values()),
+            reproducibility=None,
+        )

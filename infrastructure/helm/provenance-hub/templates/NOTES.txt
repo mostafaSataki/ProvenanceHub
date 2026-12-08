@@ -1,0 +1,32 @@
+==============================================================================
+ProvenanceHub Enterprise Platform deployed successfully!
+Environment: {{ .Values.platformApi.env.PLATFORM_ENV }}
+Air-Gapped Mode: {{ .Values.global.airGapped }}
+==============================================================================
+
+1. ACCESS THE PLATFORM CONSOLE & API:
+{{- if .Values.ingress.enabled }}
+  - Web Console: https://{{ .Values.ingress.host }}/
+  - REST API:    https://{{ .Values.ingress.host }}/api/v1/
+  - MLflow:      https://{{ .Values.ingress.host }}/mlflow/
+
+  Ensure your internal corporate DNS or /etc/hosts maps {{ .Values.ingress.host }} to your Ingress Controller IP.
+{{- else }}
+  Forward ports locally to test:
+  - Web UI:
+    kubectl port-forward svc/{{ include "provenance-hub.fullname" . }}-web-ui 3000:80 -n {{ .Release.Namespace }}
+    Visit: http://localhost:3000
+
+  - Platform API:
+    kubectl port-forward svc/{{ include "provenance-hub.fullname" . }}-platform-api 8000:8000 -n {{ .Release.Namespace }}
+    Visit: http://localhost:8000/docs
+{{- end }}
+
+2. AIR-GAP STATUS & INTEGRATIONS:
+  - Container Registry: {{ .Values.global.imageRegistry }}
+  - NetworkPolicy: Air-gap egress isolation enforced (Zero public internet access).
+  - Storage: RustFS internal S3-compatible service initialized with 5 platform buckets.
+  - Tracking: MLflow internal tracking server connected to PostgreSQL & RustFS S3.
+
+To verify cluster pod health:
+  kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}

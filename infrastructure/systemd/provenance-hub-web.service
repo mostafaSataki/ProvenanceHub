@@ -1,0 +1,19 @@
+[Unit]
+Description=ProvenanceHub Platform - Web Console (Vite React)
+After=network-online.target provenance-hub-api.service
+Wants=network-online.target
+PartOf=provenance-hub.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/ProvenanceHub/services/web_ui
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/Projects/ProvenanceHub/scripts/run_web_service.sh
+Restart=always
+RestartSec=3
+KillMode=process
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target provenance-hub.target

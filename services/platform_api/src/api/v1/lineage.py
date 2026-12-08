@@ -1,0 +1,58 @@
+"""FastAPI router for Lineage Graph and Reproducibility endpoints."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, status
+
+from services.platform_api.src.api.deps import get_current_user, get_lineage_service
+from services.platform_api.src.models.user import User
+from services.platform_api.src.schemas.lineage import LineageGraphResponse
+from services.platform_api.src.services.lineage_service import LineageService
+
+router = APIRouter(tags=["Lineage"])
+
+
+@router.get(
+    "/models/{model_id}/versions/{version_id}/lineage",
+    response_model=LineageGraphResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get backward lineage and reproducibility package for a model version",
+)
+async def get_model_version_lineage(
+    model_id: uuid.UUID,
+    version_id: uuid.UUID,
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> LineageGraphResponse:
+    """Retrieve full backward lineage graph and reproducibility verification for a model version."""
+    return await service.get_model_version_lineage(model_id=model_id, version_id=version_id)
+
+
+@router.get(
+    "/lineage/trace-backward/{model_version_id}",
+    response_model=LineageGraphResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Trace backward lineage and reproducibility package from a model version ID",
+)
+async def trace_backward(
+    model_version_id: uuid.UUID,
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> LineageGraphResponse:
+    """Trace backward graph provenance to all upstream dependencies."""
+    return await service.trace_model_version_backward(model_version_id=model_version_id)
+
+
+@router.get(
+    "/lineage/trace-forward/{dataset_version_id}",
+    response_model=LineageGraphResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Trace forward lineage from a dataset version to downstream assets",
+)
+async def trace_forward(
+    dataset_version_id: uuid.UUID,
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> LineageGraphResponse:
+    """Trace forward graph provenance to all downstream training runs, models, evaluations, and approvals."""
+    return await service.trace_dataset_version_forward(dataset_version_id=dataset_version_id)

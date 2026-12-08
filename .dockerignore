@@ -1,0 +1,34 @@
+# Git & IDE
+.git
+.gitignore
+.gemini
+.idea
+.vscode
+
+# Python cache & virtual environments
+.venv
+venv
+ENV
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+*.egg-info/
+build/
+dist/
+
+# Node & Frontend
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Temporary data & logs
+*.log
+scratch/
+tmp/
+.DS_Store

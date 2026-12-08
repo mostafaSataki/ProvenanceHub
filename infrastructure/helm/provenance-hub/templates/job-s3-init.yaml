@@ -1,0 +1,364 @@
+{{- if and .Values.rustfs.enabled .Values.rustfs.buckets }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-s3-init-{{ .Release.Revision | default 1 }}
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: s3-init
+spec:
+  ttlSecondsAfterFinished: 120
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        {{- include "provenance-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: s3-init
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: s3-init
+          image: {{ include "provenance-hub.image" (dict "image" (.Values.s3Init.image | default .Values.platformApi.image) "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.s3Init.image.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: HOME
+              value: "/tmp"
+            - name: S3_ENDPOINT_URL
+              value: {{ include "provenance-hub.s3Endpoint" . | quote }}
+            - name: S3_REGION
+              value: {{ .Values.s3.region | default "us-east-1" | quote }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3RootSecretName" . }}
+                  key: RUSTFS_ACCESS_KEY
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3RootSecretName" . }}
+                  key: RUSTFS_SECRET_KEY
+            - name: PLATFORM_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_ACCESS_KEY_ID
+            - name: PLATFORM_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_SECRET_ACCESS_KEY
+            - name: PUBLISHER_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_PUBLISHER_ACCESS_KEY_ID
+            - name: PUBLISHER_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_PUBLISHER_SECRET_ACCESS_KEY
+            - name: MLFLOW_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_ACCESS_KEY_ID
+            - name: MLFLOW_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_SECRET_ACCESS_KEY
+            - name: LAKEFS_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3LakefsSecretName" . }}
+                  key: LAKEFS_S3_ACCESS_KEY_ID
+            - name: LAKEFS_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3LakefsSecretName" . }}
+                  key: LAKEFS_S3_SECRET_ACCESS_KEY
+            - name: BACKUP_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3BackupSecretName" . }}
+                  key: BACKUP_S3_ACCESS_KEY_ID
+            - name: BACKUP_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3BackupSecretName" . }}
+                  key: BACKUP_S3_SECRET_ACCESS_KEY
+            - name: S3_BUCKETS
+              value: {{ join "," .Values.rustfs.buckets | quote }}
+            - name: S3_CORS_ALLOWED_ORIGINS
+              value: {{ join "," .Values.s3.corsAllowedOrigins | quote }}
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time, json, shutil, subprocess, tempfile, boto3
+              from botocore.client import Config
+              from botocore.exceptions import ClientError
+
+              endpoint = os.environ["S3_ENDPOINT_URL"]
+              access_key = os.environ["S3_ACCESS_KEY_ID"]
+              secret_key = os.environ["S3_SECRET_ACCESS_KEY"]
+              region = os.environ.get("S3_REGION", "us-east-1")
+              buckets = [b.strip() for b in os.environ.get("S3_BUCKETS", "").split(",") if b.strip()]
+              origins = [o.strip() for o in os.environ.get("S3_CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
+              client = boto3.client(
+                  "s3",
+                  endpoint_url=endpoint,
+                  aws_access_key_id=access_key,
+                  aws_secret_access_key=secret_key,
+                  region_name=region,
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, connect_timeout=5, read_timeout=5)
+              )
+
+              print(f"[s3-init] Waiting for S3 endpoint {endpoint} (up to 30 retries)...")
+              ready = False
+              for attempt in range(1, 31):
+                  try:
+                      client.list_buckets()
+                      print(f"[s3-init] S3 endpoint {endpoint} ready on attempt {attempt}")
+                      ready = True
+                      break
+                  except Exception as e:
+                      if attempt == 30:
+                          print(f"[s3-init ERROR] Could not connect to {endpoint}: {e}", file=sys.stderr)
+                          sys.exit(1)
+                      time.sleep(2)
+
+              for bucket in buckets:
+                  try:
+                      client.head_bucket(Bucket=bucket)
+                      print(f"[s3-init] Bucket '{bucket}' already exists.")
+                  except ClientError as e:
+                      code = str(e.response.get("Error", {}).get("Code", ""))
+                      if code in ("404", "NoSuchBucket"):
+                          print(f"[s3-init] Creating bucket '{bucket}'...")
+                          client.create_bucket(Bucket=bucket)
+                          print(f"[s3-init] Created bucket '{bucket}'.")
+                      else:
+                          print(f"[s3-init ERROR] Failed checking bucket '{bucket}': {e}", file=sys.stderr)
+                          sys.exit(1)
+
+                  if origins:
+                      desired = {
+                          "AllowedOrigins": origins,
+                          "AllowedMethods": ["GET", "PUT", "HEAD"],
+                          "AllowedHeaders": ["*"],
+                          "MaxAgeSeconds": 300,
+                      }
+                      try:
+                          rules = client.get_bucket_cors(Bucket=bucket).get("CORSRules", [])
+                      except ClientError as e:
+                          if str(e.response.get("Error", {}).get("Code", "")) == "NoSuchCORSConfiguration":
+                              rules = []
+                          else:
+                              rules = []
+                      matched = any(
+                          set(desired["AllowedOrigins"]) == set(r.get("AllowedOrigins", []))
+                          and set(desired["AllowedMethods"]) == set(r.get("AllowedMethods", []))
+                          for r in rules
+                      )
+                      if not matched:
+                          print(f"[s3-init] Applying CORS configuration on '{bucket}'...")
+                          client.put_bucket_cors(Bucket=bucket, CORSConfiguration={"CORSRules": [desired]})
+                          print(f"[s3-init] Applied CORS configuration on '{bucket}'.")
+
+              print("[s3-init] All buckets and CORS initialized successfully. Provisioning IAM...")
+              POLICIES = {
+                  "platform-api-policy": {
+                      "Version": "2012-10-17",
+                      "Statement": [
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+                              "Resource": ["arn:aws:s3:::platform-artifacts", "arn:aws:s3:::evaluations", "arn:aws:s3:::official-models", "arn:aws:s3:::datasets"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+                              "Resource": ["arn:aws:s3:::platform-artifacts/*", "arn:aws:s3:::evaluations/*"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetObject"],
+                              "Resource": ["arn:aws:s3:::official-models/*", "arn:aws:s3:::datasets/*"],
+                          },
+                      ],
+                  },
+                  "publisher-policy": {
+                      "Version": "2012-10-17",
+                      "Statement": [
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+                              "Resource": ["arn:aws:s3:::official-models", "arn:aws:s3:::platform-artifacts"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetObject"],
+                              "Resource": ["arn:aws:s3:::platform-artifacts/*", "arn:aws:s3:::official-models/*"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+                              "Resource": ["arn:aws:s3:::official-models/*"],
+                          },
+                      ],
+                  },
+                  "mlflow-policy": {
+                      "Version": "2012-10-17",
+                      "Statement": [
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+                              "Resource": ["arn:aws:s3:::mlflow-artifacts"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+                              "Resource": ["arn:aws:s3:::mlflow-artifacts/*"],
+                          },
+                      ],
+                  },
+                  "lakefs-policy": {
+                      "Version": "2012-10-17",
+                      "Statement": [
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+                              "Resource": ["arn:aws:s3:::datasets"],
+                          },
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+                              "Resource": ["arn:aws:s3:::datasets/*"],
+                          },
+                      ],
+                  },
+                  "backup-policy": {
+                      "Version": "2012-10-17",
+                      "Statement": [
+                          {
+                              "Effect": "Allow",
+                              "Action": ["s3:ListAllMyBuckets", "s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"],
+                              "Resource": ["arn:aws:s3:::*"],
+                          },
+                      ],
+                  },
+              }
+
+              # Validate presence and uniqueness of all 5 role credentials upfront before creating policies
+              required_roles = [
+                  ("PLATFORM_S3_ACCESS_KEY_ID", "PLATFORM_S3_SECRET_ACCESS_KEY", "platform-api-policy"),
+                  ("PUBLISHER_S3_ACCESS_KEY_ID", "PUBLISHER_S3_SECRET_ACCESS_KEY", "publisher-policy"),
+                  ("MLFLOW_S3_ACCESS_KEY_ID", "MLFLOW_S3_SECRET_ACCESS_KEY", "mlflow-policy"),
+                  ("LAKEFS_S3_ACCESS_KEY_ID", "LAKEFS_S3_SECRET_ACCESS_KEY", "lakefs-policy"),
+                  ("BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY", "backup-policy"),
+              ]
+
+              users = []
+              seen_access_keys = {access_key}
+              for acc_env, sec_env, pol in required_roles:
+                  u_acc = (os.environ.get(acc_env) or "").strip()
+                  u_sec = (os.environ.get(sec_env) or "").strip()
+                  if not u_acc or not u_sec:
+                      print(f"[s3-init ERROR] Missing required credentials for role '{pol}': environment variables '{acc_env}' and '{sec_env}' must be provided from Secret!", file=sys.stderr)
+                      sys.exit(1)
+                  if u_acc in seen_access_keys:
+                      print(f"[s3-init ERROR] Duplicate identity detected for role '{pol}': access key '{u_acc}' is already used or matches root!", file=sys.stderr)
+                      sys.exit(1)
+                  seen_access_keys.add(u_acc)
+                  users.append((u_acc, u_sec, pol))
+
+              mc_bin = shutil.which("mc")
+              if not mc_bin:
+                  print("[s3-init ERROR] mc executable not found in PATH; required for IAM bootstrap", file=sys.stderr)
+                  sys.exit(1)
+
+              alias_name = "helm-init"
+              alias_res = subprocess.run([mc_bin, "alias", "set", alias_name, endpoint, access_key, secret_key], capture_output=True, text=True)
+              if alias_res.returncode != 0:
+                  print(f"[s3-init ERROR] mc alias set failed: {alias_res.stderr.strip()}", file=sys.stderr)
+                  sys.exit(1)
+
+              def normalize_doc(doc):
+                  return json.dumps(doc, sort_keys=True)
+
+              with tempfile.TemporaryDirectory() as tmpdir:
+                  for pname, pdoc in POLICIES.items():
+                      pfile = os.path.join(tmpdir, f"{pname}.json")
+                      with open(pfile, "w") as f:
+                          json.dump(pdoc, f)
+
+                      info_res = subprocess.run([mc_bin, "--disable-pager", "--json", "admin", "policy", "info", alias_name, pname], capture_output=True, text=True)
+                      needs_update = True
+                      if info_res.returncode == 0 and info_res.stdout.strip():
+                          try:
+                              info_data = json.loads(info_res.stdout.strip())
+                              cur_doc = info_data.get("policyInfo", {}).get("Policy", {}).get("policy") or info_data.get("Policy", {}).get("policy") or info_data.get("policy")
+                              if cur_doc and normalize_doc(cur_doc) == normalize_doc(pdoc):
+                                  needs_update = False
+                                  print(f"[s3-init] IAM Policy '{pname}' is up to date.")
+                          except Exception:
+                              pass
+
+                      if needs_update:
+                          pres = subprocess.run([mc_bin, "--disable-pager", "admin", "policy", "create", alias_name, pname, pfile], capture_output=True, text=True)
+                          if pres.returncode != 0:
+                              subprocess.run([mc_bin, "--disable-pager", "admin", "policy", "remove", alias_name, pname], capture_output=True, text=True)
+                              pres = subprocess.run([mc_bin, "--disable-pager", "admin", "policy", "create", alias_name, pname, pfile], capture_output=True, text=True)
+                              if pres.returncode != 0:
+                                  print(f"[s3-init ERROR] mc admin policy create/update {pname} failed: {pres.stderr.strip()}", file=sys.stderr)
+                                  sys.exit(1)
+
+                          v_res = subprocess.run([mc_bin, "--disable-pager", "--json", "admin", "policy", "info", alias_name, pname], capture_output=True, text=True)
+                          if v_res.returncode != 0:
+                              print(f"[s3-init ERROR] Verification of policy '{pname}' failed: {v_res.stderr.strip()}", file=sys.stderr)
+                              sys.exit(1)
+                          v_data = json.loads(v_res.stdout.strip())
+                          live_doc = v_data.get("policyInfo", {}).get("Policy", {}).get("policy") or v_data.get("Policy", {}).get("policy") or v_data.get("policy")
+                          if not live_doc or normalize_doc(live_doc) != normalize_doc(pdoc):
+                              print(f"[s3-init ERROR] Live policy '{pname}' verification failed: live document missing or does not match desired specification!", file=sys.stderr)
+                              sys.exit(1)
+                          print(f"[s3-init] IAM Policy '{pname}' updated and verified.")
+
+              for u_acc, u_sec, u_pol in users:
+                  ures = subprocess.run([mc_bin, "admin", "user", "add", alias_name, u_acc, u_sec], capture_output=True, text=True)
+                  if ures.returncode != 0 and "already exists" not in ures.stderr.lower() and "already exists" not in ures.stdout.lower():
+                      print(f"[s3-init ERROR] mc admin user add {u_acc} failed: {ures.stderr.strip()}", file=sys.stderr)
+                      sys.exit(1)
+                  ares = subprocess.run([mc_bin, "admin", "policy", "attach", alias_name, u_pol, "--user", u_acc], capture_output=True, text=True)
+                  if ares.returncode != 0 and "already exists" not in ares.stderr.lower() and "already exists" not in ares.stdout.lower():
+                      print(f"[s3-init ERROR] mc admin policy attach {u_pol} to {u_acc} failed: {ares.stderr.strip()}", file=sys.stderr)
+                      sys.exit(1)
+                  print(f"[s3-init] IAM User '{u_acc}' ensured with policy '{u_pol}'.")
+
+              print("[s3-init] All buckets, CORS, and IAM roles initialized successfully.")
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.s3Init.resources | nindent 12 }}
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+{{- end }}

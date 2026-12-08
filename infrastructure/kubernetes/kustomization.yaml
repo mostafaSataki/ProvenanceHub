@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: provenance-hub
+
+commonLabels:
+  app.kubernetes.io/part-of: provenance-hub
+  app.kubernetes.io/managed-by: kustomize
+
+resources:
+  - namespace.yaml
+
+helmCharts:
+  - name: provenance-hub
+    repo: file://../helm/provenance-hub
+    version: 0.1.0
+    releaseName: provenance-hub
+    namespace: provenance-hub
+    valuesFile: ../helm/provenance-hub/values.yaml

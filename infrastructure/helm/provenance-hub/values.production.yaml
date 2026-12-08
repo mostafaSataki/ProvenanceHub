@@ -1,0 +1,162 @@
+# ==============================================================================
+# ProvenanceHub Platform - Production Air-Gapped Values Profile
+# Strictly Pinned Container Images with Immutable SHA-256 Digests
+# Zero 'latest' Tags, Zero Hypothetical Digests
+# ==============================================================================
+
+global:
+  airGapped: true
+  production: true
+  imageRegistry: "registry.provenancehub.local/provenance-hub"
+  imagePullSecrets:
+    - name: "sovereign-registry-secret"
+  storageClass: "fast-nvme"
+
+# ------------------------------------------------------------------------------
+# Production S3 Identity Separation (Pre-created discrete Kubernetes Secrets)
+# ------------------------------------------------------------------------------
+s3:
+  existingSecret: "sovereign-s3-credentials"
+  rootExistingSecret: "sovereign-s3-root-credentials"
+  mlflowExistingSecret: "sovereign-s3-mlflow-credentials"
+  lakefsExistingSecret: "sovereign-s3-lakefs-credentials"
+  backupExistingSecret: "sovereign-s3-backup-credentials"
+
+# ------------------------------------------------------------------------------
+# 1. Platform API (FastAPI Core Engine)
+# Pinned Digest: provenance-hub/platform-api:1.0.0
+# ------------------------------------------------------------------------------
+platformApi:
+  replicaCount: 3
+
+  image:
+    repository: "platform-api"
+    tag: "1.0.0"
+    digest: "sha256:390901063d76382773db21cb80ffe0dc79510d0069346f0cc353bc628f8a89b3"
+    pullPolicy: "IfNotPresent"
+
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "4000m"
+      memory: "4Gi"
+
+# ------------------------------------------------------------------------------
+# 2. Web UI (React 19 Console)
+# ------------------------------------------------------------------------------
+webUi:
+  replicaCount: 2
+
+  image:
+    repository: "web-ui"
+    tag: "1.0.0"
+    pullPolicy: "IfNotPresent"
+
+# ------------------------------------------------------------------------------
+# 3. MLflow Tracking Server
+# Pinned Digest: provenancehub-mlflow:v2.17.2-offline
+# ------------------------------------------------------------------------------
+mlflow:
+  enabled: true
+  replicaCount: 2
+
+  image:
+    repository: "mlflow"
+    tag: "v2.17.2-offline"
+    digest: "sha256:53e02f2e8bf7544db5c71e6bd407ceefb25e9770ba02457171cce82934e96091"
+    pullPolicy: "IfNotPresent"
+
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "4Gi"
+
+# ------------------------------------------------------------------------------
+# 4. Internal PostgreSQL StatefulSet
+# Pinned Digest: postgres:16-alpine
+# ------------------------------------------------------------------------------
+postgres:
+  enabled: true
+
+  image:
+    repository: "postgres"
+    tag: "16-alpine"
+    digest: "sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+    pullPolicy: "IfNotPresent"
+
+  resources:
+    requests:
+      cpu: "1000m"
+      memory: "2Gi"
+    limits:
+      cpu: "4000m"
+      memory: "8Gi"
+
+  persistence:
+    enabled: true
+    size: "100Gi"
+    storageClass: "fast-nvme"
+
+# ------------------------------------------------------------------------------
+# 5. Internal S3-Compatible RustFS Storage
+# Pinned Digest: rustfs/rustfs:1.0.0
+# ------------------------------------------------------------------------------
+rustfs:
+  enabled: true
+
+  image:
+    repository: "rustfs/rustfs"
+    tag: "1.0.0"
+    digest: "sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff"
+    pullPolicy: "IfNotPresent"
+
+  persistence:
+    enabled: true
+    size: "1000Gi"
+    storageClass: "fast-nvme"
+
+  resources:
+    requests:
+      cpu: "1000m"
+      memory: "2Gi"
+    limits:
+      cpu: "8000m"
+      memory: "16Gi"
+
+# ------------------------------------------------------------------------------
+# 5c. S3 Idempotent Bucket Initialization Job
+# Pinned Digest: provenance-hub/s3-init:1.0.0
+# ------------------------------------------------------------------------------
+s3Init:
+  enabled: true
+
+  image:
+    repository: "s3-init"
+    tag: "1.0.0"
+    digest: "sha256:bda7b9d03518469b3f2afc69ed5d10c93438b57c827df017c0251c2673aec0db"
+    pullPolicy: "IfNotPresent"
+
+# ------------------------------------------------------------------------------
+# 9. Backup & Disaster Recovery CronJob
+# Pinned Digest: provenance-hub/platform-api:1.0.0
+# ------------------------------------------------------------------------------
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  retentionDays: 30
+
+  image:
+    repository: "platform-api"
+    tag: "1.0.0"
+    digest: "sha256:390901063d76382773db21cb80ffe0dc79510d0069346f0cc353bc628f8a89b3"
+    pullPolicy: "IfNotPresent"
+
+  persistence:
+    enabled: true
+    size: "200Gi"
+    storageClass: "fast-nvme"

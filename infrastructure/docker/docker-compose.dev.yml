@@ -1,0 +1,157 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: provenancehub_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_secret
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rustfs:
+    image: rustfs/rustfs@sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff
+    container_name: provenancehub_rustfs
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be provided}}
+      RUSTFS_SECRET_KEY: ${S3_ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be provided}}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  s3-init:
+    image: provenancehub-s3-init:base
+    container_name: provenancehub_s3_init
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    volumes:
+      - ./init-s3.py:/init-s3.py:ro
+    environment:
+      S3_ENDPOINT_URL: http://rustfs:9000
+      S3_REGION: us-east-1
+      S3_STORAGE_PROVIDER: rustfs
+      S3_INIT_IAM_ENABLED: "true"
+      S3_ACCESS_KEY_ID: ${S3_ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be provided}}
+      S3_SECRET_ACCESS_KEY: ${S3_ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be provided}}
+
+      PLATFORM_S3_ACCESS_KEY_ID: ${PLATFORM_S3_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID:-platform_user}}
+      PLATFORM_S3_SECRET_ACCESS_KEY: ${PLATFORM_S3_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY:-platform_secret_123}}
+      PUBLISHER_S3_ACCESS_KEY_ID: ${PUBLISHER_S3_ACCESS_KEY_ID:-${S3_PUBLISHER_ACCESS_KEY_ID:-publisher_user}}
+      PUBLISHER_S3_SECRET_ACCESS_KEY: ${PUBLISHER_S3_SECRET_ACCESS_KEY:-${S3_PUBLISHER_SECRET_ACCESS_KEY:-publisher_secret_123}}
+      MLFLOW_S3_ACCESS_KEY_ID: ${MLFLOW_S3_ACCESS_KEY_ID:-mlflow_user}
+      MLFLOW_S3_SECRET_ACCESS_KEY: ${MLFLOW_S3_SECRET_ACCESS_KEY:-mlflow_secret_123}
+      LAKEFS_S3_ACCESS_KEY_ID: ${LAKEFS_S3_ACCESS_KEY_ID:-lakefs_user}
+      LAKEFS_S3_SECRET_ACCESS_KEY: ${LAKEFS_S3_SECRET_ACCESS_KEY:-lakefs_secret_123}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-backup_user}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-backup_secret_123}
+      S3_CORS_ALLOWED_ORIGINS: ${S3_CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+    entrypoint: ["python", "/init-s3.py"]
+
+  mlflow:
+    image: provenancehub-mlflow:v2.17.2-offline
+    container_name: provenancehub_mlflow
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    ports:
+      - "5000:5000"
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://rustfs:9000
+      AWS_ACCESS_KEY_ID: ${MLFLOW_S3_ACCESS_KEY_ID:-mlflow_user}
+      AWS_SECRET_ACCESS_KEY: ${MLFLOW_S3_SECRET_ACCESS_KEY:-mlflow_secret_123}
+    command: >
+      mlflow server
+      --backend-store-uri postgresql://postgres:postgres_dev_secret@postgres:5432/mlflow_db
+      --default-artifact-root s3://mlflow-artifacts/
+      --host 0.0.0.0
+      --port 5000
+
+  lakefs:
+    image: treeverse/lakefs:1.86.0
+    container_name: provenancehub_lakefs
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    ports:
+      - "8005:8000"
+    environment:
+      LAKEFS_DATABASE_TYPE: "postgres"
+      LAKEFS_DATABASE_POSTGRES_CONNECTION_STRING: "postgres://postgres:postgres_dev_secret@postgres:5432/lakefs_db?sslmode=disable"
+      LAKEFS_AUTH_ENCRYPT_SECRET_KEY: "dev_lakefs_secret_auth_key_12345"
+      LAKEFS_BLOCKSTORE_TYPE: "s3"
+      LAKEFS_BLOCKSTORE_S3_ENDPOINT: "http://rustfs:9000"
+      LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE: "true"
+      LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID: ${LAKEFS_S3_ACCESS_KEY_ID:-lakefs_user}
+      LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY: ${LAKEFS_S3_SECRET_ACCESS_KEY:-lakefs_secret_123}
+      LAKEFS_EMAIL_SUBSCRIPTION_ENABLED: "false"
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/_health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    container_name: provenancehub_gitlab
+    restart: unless-stopped
+    hostname: 'localhost'
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://localhost:8929'
+        gitlab_rails['gitlab_shell_ssh_port'] = 2224
+        puma['worker_processes'] = 2
+        sidekiq['max_concurrency'] = 5
+        prometheus_monitoring['enable'] = false
+        gitlab_rails['initial_root_password'] = '${GITLAB_ROOT_PASSWORD:-change_me_gitlab_root_pw}'
+    ports:
+      - "8929:8929"
+      - "2224:22"
+    volumes:
+      - gitlab_config:/etc/gitlab
+      - gitlab_logs:/var/log/gitlab
+      - gitlab_data:/var/opt/gitlab
+    shm_size: '256m'
+
+volumes:
+  postgres_data:
+  rustfs_data:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.28.0.0/16

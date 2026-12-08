@@ -1,0 +1,107 @@
+{{- if .Values.rustfs.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-rustfs
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rustfs
+spec:
+  serviceName: {{ include "provenance-hub.fullname" . }}-rustfs-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "provenance-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: rustfs
+  template:
+    metadata:
+      labels:
+        {{- include "provenance-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: rustfs
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.rustfs.securityContext | nindent 8 }}
+      containers:
+        - name: rustfs
+          image: {{ include "provenance-hub.image" (dict "image" .Values.rustfs.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.rustfs.image.pullPolicy }}
+          ports:
+            - name: s3-api
+              containerPort: 9000
+              protocol: TCP
+            - name: s3-console
+              containerPort: 9001
+              protocol: TCP
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3RootSecretName" . }}
+                  key: RUSTFS_ACCESS_KEY
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3RootSecretName" . }}
+                  key: RUSTFS_SECRET_KEY
+            - name: RUSTFS_ADDRESS
+              value: ":{{ .Values.rustfs.service.port }}"
+            - name: RUSTFS_CONSOLE_ADDRESS
+              value: ":{{ .Values.rustfs.service.consolePort | default 9001 }}"
+            - name: RUSTFS_CONSOLE_ENABLE
+              value: "true"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: s3-api
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: s3-api
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: s3-api
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.rustfs.resources | nindent 12 }}
+          volumeMounts:
+            - name: rustfs-data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- if not .Values.rustfs.persistence.enabled }}
+        - name: rustfs-data
+          emptyDir: {}
+      {{- end }}
+  {{- if .Values.rustfs.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: rustfs-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if .Values.rustfs.persistence.storageClass }}
+        storageClassName: {{ .Values.rustfs.persistence.storageClass | quote }}
+        {{- else if .Values.global.storageClass }}
+        storageClassName: {{ .Values.global.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.rustfs.persistence.size }}
+  {{- end }}
+{{- end }}

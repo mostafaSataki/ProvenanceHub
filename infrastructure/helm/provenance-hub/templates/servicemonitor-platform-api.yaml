@@ -1,0 +1,22 @@
+{{- if and .Values.observability.enabled .Values.observability.prometheus.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-platform-api
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platform-api
+    {{- with .Values.observability.prometheus.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "provenance-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: platform-api
+  endpoints:
+    - port: http
+      path: {{ .Values.observability.prometheus.path | quote }}
+      interval: {{ .Values.observability.prometheus.serviceMonitor.interval | quote }}
+      scrapeTimeout: {{ .Values.observability.prometheus.serviceMonitor.scrapeTimeout | quote }}
+{{- end }}

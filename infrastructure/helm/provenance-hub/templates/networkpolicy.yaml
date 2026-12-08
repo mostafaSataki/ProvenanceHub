@@ -1,0 +1,47 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-airgap-isolation
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Intra-namespace traffic between ProvenanceHub components
+    - from:
+        - podSelector: {}
+    # Ingress controllers
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+  egress:
+    # Intra-namespace egress (e.g., Platform API -> Postgres/RustFS/MLflow)
+    - to:
+        - podSelector: {}
+    # Cluster DNS resolution
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- if .Values.networkPolicy.enforceAirGap }}
+    # Air-Gap Enforcement: Only permit private RFC1918 enterprise subnets (LDAP/Keycloak/on-prem git)
+    {{- range .Values.networkPolicy.corporateSubnets }}
+    - to:
+        - ipBlock:
+            cidr: {{ . }}
+    {{- end }}
+    {{- end }}
+{{- end }}

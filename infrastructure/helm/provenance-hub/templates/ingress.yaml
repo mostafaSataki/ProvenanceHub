@@ -1,0 +1,66 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-ingress
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName | quote }}
+    {{- if .Values.rustfs.enabled }}
+    - hosts:
+        - {{ .Values.ingress.s3Host | quote }}
+      secretName: {{ .Values.ingress.tls.s3SecretName | quote }}
+    {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "provenance-hub.fullname" . }}-platform-api
+                port:
+                  number: {{ .Values.platformApi.service.port }}
+          {{- if .Values.mlflow.enabled }}
+          - path: /mlflow
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "provenance-hub.fullname" . }}-mlflow
+                port:
+                  number: {{ .Values.mlflow.service.port }}
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "provenance-hub.fullname" . }}-web-ui
+                port:
+                  number: {{ .Values.webUi.service.port }}
+    {{- if .Values.rustfs.enabled }}
+    - host: {{ .Values.ingress.s3Host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "provenance-hub.fullname" . }}-rustfs
+                port:
+                  number: {{ .Values.rustfs.service.port }}
+    {{- end }}
+{{- end }}

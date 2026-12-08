@@ -1,0 +1,18 @@
+apiVersion: v2
+name: provenance-hub
+description: Enterprise ProvenanceHub Platform - Air-Gapped Model Catalog, Lineage, lakeFS, RustFS S3, and MLflow Governance
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - provenance-hub
+  - model-catalog
+  - machine-learning
+  - air-gapped
+  - mlflow
+  - lakefs
+  - rustfs
+  - s3
+maintainers:
+  - name: ProvenanceHub Infrastructure Team
+    email: devops@provenancehub.local

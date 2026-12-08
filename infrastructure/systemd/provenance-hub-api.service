@@ -1,0 +1,20 @@
+[Unit]
+Description=ProvenanceHub Platform - Backend API Service (FastAPI)
+After=network-online.target docker.service
+Wants=network-online.target
+PartOf=provenance-hub.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/ProvenanceHub
+Environment="PATH=%h/Projects/ProvenanceHub/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-%h/Projects/ProvenanceHub/.env
+ExecStart=%h/Projects/ProvenanceHub/scripts/run_api_service.sh
+Restart=always
+RestartSec=3
+KillMode=process
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target provenance-hub.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=ProvenanceHub Platform Services
+Wants=provenance-hub-api.service provenance-hub-web.service
+
+[Install]
+WantedBy=default.target

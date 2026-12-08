@@ -1,0 +1,59 @@
+{{- if .Values.platformApi.dbMigration.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-db-migration-{{ .Release.Revision }}
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migration
+  annotations:
+    "helm.sh/hook": {{ .Values.platformApi.dbMigration.hook | quote }}
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": {{ .Values.platformApi.dbMigration.hookDeletePolicy | quote }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "provenance-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migration
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: db-migration
+          image: {{ include "provenance-hub.image" (dict "image" .Values.platformApi.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.platformApi.image.pullPolicy }}
+          workingDir: /app/services/platform_api
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "provenance-hub.fullname" . }}-platform-api-config
+          env:
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: DATABASE_PASSWORD
+            - name: DATABASE_URL
+              value: {{ printf "postgresql+asyncpg://%s:$(DATABASE_PASSWORD)@%s-postgres:5432/%s" .Values.postgres.auth.user (include "provenance-hub.fullname" .) .Values.postgres.auth.platformDatabase | quote }}
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+{{- end }}

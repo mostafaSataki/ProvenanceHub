@@ -1,0 +1,352 @@
+# ==============================================================================
+# ProvenanceHub Platform - Helm Chart Default Values
+# Designed for Secure, Air-Gapped Enterprise Kubernetes Deployments
+# ==============================================================================
+
+global:
+  # When true, all internet egress is restricted and local private registry is used
+  airGapped: true
+  # Private enterprise container image registry
+  imageRegistry: "registry.provenancehub.local/provenance-hub"
+  # Pull secrets for private registry authentication
+  imagePullSecrets: []
+  # Default StorageClass for persistent volumes (leave empty for cluster default)
+  storageClass: ""
+
+# ------------------------------------------------------------------------------
+# 1. Platform API (FastAPI Core Engine)
+# ------------------------------------------------------------------------------
+platformApi:
+  replicaCount: 2
+
+  image:
+    repository: "platform-api"
+    tag: "1.0.0"
+    digest: "sha256:390901063d76382773db21cb80ffe0dc79510d0069346f0cc353bc628f8a89b3"
+    pullPolicy: "IfNotPresent"
+
+  service:
+    type: ClusterIP
+    port: 8000
+
+  env:
+    PLATFORM_ENV: "production"
+    LOG_LEVEL: "INFO"
+    DEBUG: false
+    # Authentication & Identity
+    AUTH_ENABLED: true
+    AUTH_PROVIDER: "keycloak"
+    KEYCLOAK_ENDPOINT_URL: "http://keycloak.identity.svc.cluster.local:8080"
+    KEYCLOAK_REALM: "sovereign"
+    KEYCLOAK_CLIENT_ID: "platform-api"
+    # lakeFS Services
+    LAKEFS_ENDPOINT_URL: "http://lakefs.lakefs.svc.cluster.local:8000"
+    # Model Context Protocol (MCP)
+    MCP_ENABLED: true
+    MCP_PATH: "/api/v1/mcp"
+    MCP_REQUIRE_EXPLICIT_SCOPE: true
+    MCP_ALLOW_GOVERNANCE_MUTATIONS: false
+    MCP_AUDIT_READS: true
+    MCP_PRESIGNED_URL_TTL_SECONDS: 300
+
+  secrets:
+    jwtSecretKey: "sovereign_prod_jwt_secret_key_change_me_32chars"
+    keycloakClientSecret: "keycloak_client_secret_change_me"
+    lakefsAccessKeyId: "lakefs_access_key"
+    lakefsSecretAccessKey: "lakefs_secret_key"
+
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "2000m"
+      memory: "2Gi"
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 80
+
+  dbMigration:
+    enabled: true
+    hook: "pre-install,pre-upgrade"
+    hookDeletePolicy: "before-hook-creation,hook-succeeded"
+
+# ------------------------------------------------------------------------------
+# 2. Web UI (React 19 Console + Hardened Nginx)
+# ------------------------------------------------------------------------------
+webUi:
+  replicaCount: 2
+
+  image:
+    repository: "web-ui"
+    tag: "1.0.0"
+    pullPolicy: "IfNotPresent"
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    readOnlyRootFilesystem: false
+    allowPrivilegeEscalation: false
+
+# ------------------------------------------------------------------------------
+# 3. MLflow Tracking Server
+# ------------------------------------------------------------------------------
+mlflow:
+  enabled: true
+  replicaCount: 1
+
+  image:
+    repository: "mlflow"
+    tag: "v2.17.2-offline"
+    digest: "sha256:53e02f2e8bf7544db5c71e6bd407ceefb25e9770ba02457171cce82934e96091"
+    pullPolicy: "IfNotPresent"
+
+  service:
+    type: ClusterIP
+    port: 5000
+
+  defaultArtifactRoot: "s3://mlflow-artifacts/"
+
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1000m"
+      memory: "2Gi"
+
+# ------------------------------------------------------------------------------
+# 4. Internal PostgreSQL StatefulSet
+# ------------------------------------------------------------------------------
+postgres:
+  enabled: true
+
+  image:
+    repository: "postgres"
+    tag: "16-alpine"
+    digest: "sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+    pullPolicy: "IfNotPresent"
+
+  service:
+    port: 5432
+
+  persistence:
+    enabled: true
+    size: "50Gi"
+
+  auth:
+    user: "postgres"
+    password: "postgres_sovereign_secure_pw"
+    database: "postgres"
+    platformDatabase: "provenancehub_db"
+    mlflowDatabase: "mlflow_db"
+
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2000m"
+      memory: "4Gi"
+
+# ------------------------------------------------------------------------------
+# 5. Internal S3-Compatible RustFS Storage
+# ------------------------------------------------------------------------------
+rustfs:
+  enabled: true
+
+  image:
+    repository: "rustfs/rustfs"
+    tag: "1.0.0"
+    digest: "sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff"
+    pullPolicy: "IfNotPresent"
+
+  service:
+    port: 9000
+    consolePort: 9001
+    type: ClusterIP
+
+  persistence:
+    enabled: true
+    size: "500Gi"
+    storageClass: ""
+    claimName: "rustfs-data"
+
+  buckets:
+    - "platform-artifacts"
+    - "datasets"
+    - "official-models"
+    - "evaluations"
+    - "mlflow-artifacts"
+
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "4000m"
+      memory: "8Gi"
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: false
+    capabilities:
+      drop:
+        - ALL
+
+# ------------------------------------------------------------------------------
+# 5a. External S3 Endpoint (Used when rustfs.enabled is false)
+# ------------------------------------------------------------------------------
+externalS3:
+  endpoint: ""
+  region: "us-east-1"
+  existingSecret: ""
+
+# ------------------------------------------------------------------------------
+# 5b. S3 Client Credentials & Settings
+# ------------------------------------------------------------------------------
+s3:
+  # Mandatory for production: reference pre-created Kubernetes Secrets for distinct roles
+  existingSecret: ""
+  rootExistingSecret: ""
+  mlflowExistingSecret: ""
+  lakefsExistingSecret: ""
+  backupExistingSecret: ""
+
+  # Credentials below are only used for local development when individual existingSecrets are empty.
+  # In production, distinct existingSecrets must be provided, and sample placeholders will be rejected.
+  rootAccessKeyId: "sovereign_s3_root_access_key_placeholder"
+  rootSecretAccessKey: "sovereign_s3_root_secret_key_placeholder"
+  accessKeyId: "sovereign_s3_access_key_placeholder"
+  secretAccessKey: "sovereign_s3_secret_key_placeholder"
+  publisherAccessKeyId: "sovereign_s3_publisher_access_key_placeholder"
+  publisherSecretAccessKey: "sovereign_s3_publisher_secret_key_placeholder"
+  mlflowAccessKeyId: "sovereign_s3_mlflow_access_key_placeholder"
+  mlflowSecretAccessKey: "sovereign_s3_mlflow_secret_key_placeholder"
+  lakefsAccessKeyId: "sovereign_s3_lakefs_access_key_placeholder"
+  lakefsSecretAccessKey: "sovereign_s3_lakefs_secret_key_placeholder"
+  backupAccessKeyId: "sovereign_s3_backup_access_key_placeholder"
+  backupSecretAccessKey: "sovereign_s3_backup_secret_key_placeholder"
+  region: "us-east-1"
+
+  signatureVersion: "s3v4"
+  # Public endpoint URL for browser-accessible presigned download/upload links.
+  # When empty, falls back to ingress host or S3_ENDPOINT_URL.
+  publicEndpointUrl: ""
+  corsAllowedOrigins:
+    - "https://ai.provenancehub.local"
+
+# ------------------------------------------------------------------------------
+# 5c. S3 Idempotent Bucket Initialization Job
+# ------------------------------------------------------------------------------
+s3Init:
+  enabled: true
+  image:
+    repository: "s3-init"
+    tag: "1.0.0"
+    digest: "sha256:bda7b9d03518469b3f2afc69ed5d10c93438b57c827df017c0251c2673aec0db"
+    pullPolicy: "IfNotPresent"
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+
+# ------------------------------------------------------------------------------
+# 6. Ingress Routing & TLS
+# ------------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: "nginx"
+  host: "ai.provenancehub.local"
+  # Dedicated S3 host at path /; SigV4 signatures must not rely on path rewriting.
+  s3Host: "s3.ai.provenancehub.local"
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/proxy-body-size: "500m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+
+  tls:
+    enabled: true
+    secretName: "provenance-hub-tls"
+    s3SecretName: "provenance-hub-s3-tls"
+
+# ------------------------------------------------------------------------------
+# 7. Air-Gapped NetworkPolicy (Zero External Egress)
+# ------------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  enforceAirGap: true
+  # Private subnets permitted for internal corporate connectivity (LDAP, AD, Keycloak)
+  corporateSubnets:
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+
+# ------------------------------------------------------------------------------
+# 8. Observability (Prometheus & Grafana)
+# ------------------------------------------------------------------------------
+observability:
+  enabled: true
+  prometheus:
+    path: "/metrics"
+    port: 8000
+    serviceMonitor:
+      enabled: true
+      interval: "15s"
+      scrapeTimeout: "10s"
+      labels:
+        release: "prometheus"
+  grafana:
+    dashboards:
+      enabled: true
+      folder: "ProvenanceHub"
+
+# ------------------------------------------------------------------------------
+# 9. Backup & Disaster Recovery
+# ------------------------------------------------------------------------------
+backup:
+  enabled: true
+  schedule: "0 2 * * *" # Daily at 02:00 UTC
+  retentionDays: 30
+  image:
+    repository: "platform-api"
+    tag: "1.0.0"
+    digest: "sha256:390901063d76382773db21cb80ffe0dc79510d0069346f0cc353bc628f8a89b3"
+    pullPolicy: "IfNotPresent"
+  persistence:
+    enabled: true
+    size: "100Gi"
+    accessMode: "ReadWriteOnce"

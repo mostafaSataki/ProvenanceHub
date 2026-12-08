@@ -1,0 +1,106 @@
+{{- if and .Values.observability.enabled .Values.observability.grafana.dashboards.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-grafana-dashboard
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  provenance-hub-overview.json: |
+    {
+      "annotations": {
+        "list": []
+      },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [
+        {
+          "title": "API Request Rate (RPS)",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+          "targets": [
+            {
+              "expr": "sum(rate(provenancehub_api_requests_total[1m])) by (endpoint, method)",
+              "legendFormat": "{{`{{method}} {{endpoint}}`}}"
+            }
+          ]
+        },
+        {
+          "title": "API Latency p95 (Seconds)",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum(rate(provenancehub_api_latency_seconds_bucket[5m])) by (le, endpoint))",
+              "legendFormat": "{{`p95 {{endpoint}}`}}"
+            }
+          ]
+        },
+        {
+          "title": "API Error Rate",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+          "targets": [
+            {
+              "expr": "sum(rate(provenancehub_api_errors_total[1m])) by (error_type)",
+              "legendFormat": "{{`{{error_type}}`}}"
+            }
+          ]
+        },
+        {
+          "title": "Training Runs Registered",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 8 },
+          "targets": [
+            {
+              "expr": "sum(provenancehub_training_registrations_total)",
+              "legendFormat": "Total Runs"
+            }
+          ]
+        },
+        {
+          "title": "Model Governance Promotions",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 6, "x": 6, "y": 8 },
+          "targets": [
+            {
+              "expr": "sum(provenancehub_model_promotions_total)",
+              "legendFormat": "Total Promotions"
+            }
+          ]
+        },
+        {
+          "title": "S3/RustFS Storage Usage",
+          "type": "barchart",
+          "gridPos": { "h": 6, "w": 6, "x": 12, "y": 8 },
+          "targets": [
+            {
+              "expr": "provenancehub_storage_usage_bytes",
+              "legendFormat": "{{`{{bucket}}`}}"
+            }
+          ]
+        },
+        {
+          "title": "SDK Client Failures",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 6, "x": 18, "y": 8 },
+          "targets": [
+            {
+              "expr": "sum(provenancehub_sdk_failures_total)",
+              "legendFormat": "Failures"
+            }
+          ]
+        }
+      ],
+      "refresh": "10s",
+      "schemaVersion": 38,
+      "tags": ["provenance-hub", "mlops", "observability"],
+      "timezone": "browser",
+      "title": "ProvenanceHub Platform Overview"
+    }
+{{- end }}

@@ -1,0 +1,65 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Type checking & Linters
+.mypy_cache/
+.ruff_cache/
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment variables & secrets
+.env
+*.local.env
+
+# Local storage & databases
+data/
+minio_data/
+rustfs_data/
+postgres_data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime & Process IDs
+.pids/
+
+# Logs & generated local metadata
+logs/
+backups/
+*.log
+scripts/gitlab_info.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Artifact & Data files
+*.parquet
+*.bin
+*.safetensors
+

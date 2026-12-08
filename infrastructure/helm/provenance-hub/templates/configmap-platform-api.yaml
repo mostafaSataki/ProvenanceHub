@@ -1,0 +1,40 @@
+{{- include "provenance-hub.validateStorage" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-platform-api-config
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platform-api
+data:
+  PLATFORM_ENV: {{ .Values.platformApi.env.PLATFORM_ENV | quote }}
+  LOG_LEVEL: {{ .Values.platformApi.env.LOG_LEVEL | quote }}
+  DEBUG: {{ .Values.platformApi.env.DEBUG | quote }}
+  PORT: "8000"
+
+  # Backing Service Endpoints
+  DATABASE_HOST: {{ printf "%s-postgres" (include "provenance-hub.fullname" .) | quote }}
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: {{ .Values.postgres.auth.platformDatabase | quote }}
+  DATABASE_USER: {{ .Values.postgres.auth.user | quote }}
+  
+  S3_ENDPOINT_URL: {{ include "provenance-hub.s3Endpoint" . | quote }}
+  {{- if .Values.s3.publicEndpointUrl }}
+  S3_PUBLIC_ENDPOINT_URL: {{ .Values.s3.publicEndpointUrl | quote }}
+  {{- else if and .Values.ingress.enabled .Values.rustfs.enabled }}
+  S3_PUBLIC_ENDPOINT_URL: {{ printf "https://%s" .Values.ingress.s3Host | quote }}
+  {{- end }}
+  S3_REGION: {{ .Values.s3.region | default "us-east-1" | quote }}
+  S3_REGION_NAME: {{ .Values.s3.region | default "us-east-1" | quote }}
+  S3_SIGNATURE_VERSION: {{ .Values.s3.signatureVersion | default "s3v4" | quote }}
+  S3_STORAGE_PROVIDER: "rustfs"
+
+  MLFLOW_TRACKING_URI: {{ printf "http://%s-mlflow:%d" (include "provenance-hub.fullname" .) (int .Values.mlflow.service.port) | quote }}
+  LAKEFS_ENDPOINT_URL: {{ .Values.platformApi.env.LAKEFS_ENDPOINT_URL | quote }}
+
+  # Authentication Configuration
+  AUTH_ENABLED: {{ .Values.platformApi.env.AUTH_ENABLED | quote }}
+  AUTH_PROVIDER: {{ .Values.platformApi.env.AUTH_PROVIDER | quote }}
+  KEYCLOAK_ENDPOINT_URL: {{ .Values.platformApi.env.KEYCLOAK_ENDPOINT_URL | quote }}
+  KEYCLOAK_REALM: {{ .Values.platformApi.env.KEYCLOAK_REALM | quote }}
+  KEYCLOAK_CLIENT_ID: {{ .Values.platformApi.env.KEYCLOAK_CLIENT_ID | quote }}

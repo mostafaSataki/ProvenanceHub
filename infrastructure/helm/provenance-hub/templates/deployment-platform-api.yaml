@@ -1,0 +1,191 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-platform-api
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platform-api
+spec:
+  replicas: {{ .Values.platformApi.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "provenance-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: platform-api
+  template:
+    metadata:
+      labels:
+        {{- include "provenance-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: platform-api
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      initContainers:
+        - name: wait-for-s3-buckets
+          image: {{ include "provenance-hub.image" (dict "image" .Values.platformApi.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.platformApi.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          envFrom:
+            - configMapRef:
+                name: {{ include "provenance-hub.fullname" . }}-platform-api-config
+          env:
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_SECRET_ACCESS_KEY
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time, boto3
+              from botocore.client import Config
+
+              endpoint = os.environ["S3_ENDPOINT_URL"]
+              access_key = os.environ["S3_ACCESS_KEY_ID"]
+              secret_key = os.environ["S3_SECRET_ACCESS_KEY"]
+              region = os.environ.get("S3_REGION", "us-east-1")
+              required_buckets = ["platform-artifacts", "datasets", "official-models", "evaluations", "mlflow-artifacts"]
+
+              client = boto3.client(
+                  "s3",
+                  endpoint_url=endpoint,
+                  aws_access_key_id=access_key,
+                  aws_secret_access_key=secret_key,
+                  region_name=region,
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, connect_timeout=3, read_timeout=3)
+              )
+
+              print(f"[wait-for-s3] Waiting for buckets {required_buckets} at {endpoint}...")
+              for attempt in range(1, 45):
+                  all_ok = True
+                  for bucket in required_buckets:
+                      try:
+                          client.head_bucket(Bucket=bucket)
+                      except Exception:
+                          all_ok = False
+                          break
+                  if all_ok:
+                      print("[wait-for-s3] All required platform buckets exist and are accessible.")
+                      sys.exit(0)
+                  time.sleep(2)
+
+              print("[wait-for-s3 ERROR] Timed out waiting for required S3 buckets to be created by s3-init job.", file=sys.stderr)
+              sys.exit(1)
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+      containers:
+        - name: platform-api
+          image: {{ include "provenance-hub.image" (dict "image" .Values.platformApi.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.platformApi.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "provenance-hub.fullname" . }}-platform-api-config
+          env:
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: DATABASE_PASSWORD
+            - name: DATABASE_URL
+              value: {{ printf "postgresql+asyncpg://%s:$(DATABASE_PASSWORD)@%s-postgres:5432/%s" .Values.postgres.auth.user (include "provenance-hub.fullname" .) .Values.postgres.auth.platformDatabase | quote }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_SECRET_ACCESS_KEY
+            - name: S3_PUBLISHER_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_PUBLISHER_ACCESS_KEY_ID
+            - name: S3_PUBLISHER_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3SecretName" . }}
+                  key: S3_PUBLISHER_SECRET_ACCESS_KEY
+            - name: JWT_SECRET_KEY
+
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: JWT_SECRET_KEY
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: KEYCLOAK_CLIENT_SECRET
+            - name: LAKEFS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: LAKEFS_ACCESS_KEY_ID
+            - name: LAKEFS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: LAKEFS_SECRET_ACCESS_KEY
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.platformApi.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.platformApi.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,89 @@
+{{- if .Values.backup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-backup
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            {{- include "provenance-hub.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          {{- with .Values.global.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+          containers:
+            - name: backup-worker
+              image: {{ include "provenance-hub.image" (dict "image" .Values.backup.image "global" .Values.global) }}
+              imagePullPolicy: {{ .Values.backup.image.pullPolicy }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop:
+                    - ALL
+              command:
+                - "python"
+                - "scripts/backup.py"
+                - "--target-dir"
+                - "/backup/provenance-hub"
+                - "--retention-days"
+                - {{ .Values.backup.retentionDays | quote }}
+              envFrom:
+                - configMapRef:
+                    name: {{ include "provenance-hub.fullname" . }}-platform-api-config
+              env:
+                - name: DATABASE_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                      key: DATABASE_PASSWORD
+                - name: DATABASE_URL
+                  value: {{ printf "postgresql+asyncpg://%s:$(DATABASE_PASSWORD)@%s-postgres:5432/%s" .Values.postgres.auth.user (include "provenance-hub.fullname" .) .Values.postgres.auth.platformDatabase | quote }}
+                - name: S3_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "provenance-hub.s3BackupSecretName" . }}
+                      key: BACKUP_S3_ACCESS_KEY_ID
+                - name: S3_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "provenance-hub.s3BackupSecretName" . }}
+                      key: BACKUP_S3_SECRET_ACCESS_KEY
+
+              volumeMounts:
+                - name: backup-volume
+                  mountPath: /backup/provenance-hub
+              resources:
+                requests:
+                  cpu: "250m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "1000m"
+                  memory: "1Gi"
+          volumes:
+            - name: backup-volume
+              {{- if .Values.backup.persistence.enabled }}
+              persistentVolumeClaim:
+                claimName: {{ include "provenance-hub.fullname" . }}-backup-pvc
+              {{- else }}
+              emptyDir: {}
+              {{- end }}
+{{- end }}

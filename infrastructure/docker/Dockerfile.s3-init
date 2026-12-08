@@ -1,0 +1,17 @@
+# Offline S3 bootstrap base image with preinstalled boto3 and mc
+FROM quay.io/minio/mc:latest AS mc_binary
+
+FROM python:3.12-alpine
+
+COPY --from=mc_binary /usr/bin/mc /usr/local/bin/mc
+RUN chmod 755 /usr/local/bin/mc && \
+    pip install --no-cache-dir boto3==1.43.89 && \
+    addgroup -g 10001 -S appgroup && \
+    adduser -u 10001 -S -G appgroup appuser
+
+WORKDIR /tmp
+USER 10001:10001
+
+CMD ["python", "--version"]
+
+

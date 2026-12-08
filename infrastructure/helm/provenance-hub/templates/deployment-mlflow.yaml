@@ -1,0 +1,154 @@
+{{- if .Values.mlflow.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "provenance-hub.fullname" . }}-mlflow
+  labels:
+    {{- include "provenance-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mlflow
+spec:
+  replicas: {{ .Values.mlflow.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "provenance-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mlflow
+  template:
+    metadata:
+      labels:
+        {{- include "provenance-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mlflow
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-for-s3-artifacts-bucket
+          image: {{ include "provenance-hub.image" (dict "image" .Values.platformApi.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.platformApi.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: S3_ENDPOINT_URL
+              value: {{ include "provenance-hub.s3Endpoint" . | quote }}
+            - name: S3_REGION
+              value: {{ .Values.s3.region | default "us-east-1" | quote }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_ACCESS_KEY_ID
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_SECRET_ACCESS_KEY
+          command:
+            - python
+            - -c
+            - |
+              import os, sys, time, boto3
+              from botocore.client import Config
+
+              endpoint = os.environ["S3_ENDPOINT_URL"]
+              access_key = os.environ["S3_ACCESS_KEY_ID"]
+              secret_key = os.environ["S3_SECRET_ACCESS_KEY"]
+              region = os.environ.get("S3_REGION", "us-east-1")
+              bucket = "mlflow-artifacts"
+
+              client = boto3.client(
+                  "s3",
+                  endpoint_url=endpoint,
+                  aws_access_key_id=access_key,
+                  aws_secret_access_key=secret_key,
+                  region_name=region,
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, connect_timeout=3, read_timeout=3)
+              )
+
+              print(f"[wait-for-s3] Waiting for bucket '{bucket}' at {endpoint}...")
+              for attempt in range(1, 45):
+                  try:
+                      client.head_bucket(Bucket=bucket)
+                      print(f"[wait-for-s3] Bucket '{bucket}' exists and is accessible.")
+                      sys.exit(0)
+                  except Exception:
+                      time.sleep(2)
+
+              print(f"[wait-for-s3 ERROR] Timed out waiting for S3 bucket '{bucket}'.", file=sys.stderr)
+              sys.exit(1)
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+      containers:
+        - name: mlflow
+          image: {{ include "provenance-hub.image" (dict "image" .Values.mlflow.image "global" .Values.global) }}
+          imagePullPolicy: {{ .Values.mlflow.image.pullPolicy }}
+          command:
+            - "mlflow"
+            - "server"
+            - "--backend-store-uri"
+            - {{ printf "postgresql://%s:$(POSTGRES_PASSWORD)@%s-postgres:5432/%s" .Values.postgres.auth.user (include "provenance-hub.fullname" .) .Values.postgres.auth.mlflowDatabase | quote }}
+            - "--default-artifact-root"
+            - {{ .Values.mlflow.defaultArtifactRoot | quote }}
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "5000"
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.fullname" . }}-platform-api-secret
+                  key: DATABASE_PASSWORD
+            - name: MLFLOW_S3_ENDPOINT_URL
+              value: {{ include "provenance-hub.s3Endpoint" . | quote }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provenance-hub.s3MlflowSecretName" . }}
+                  key: MLFLOW_S3_SECRET_ACCESS_KEY
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.mlflow.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+{{- end }}
