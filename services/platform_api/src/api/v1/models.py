@@ -22,6 +22,7 @@ from services.platform_api.src.schemas.model import (
     ModelListItem,
     ModelRead,
     ModelUpdate,
+    ModelVersionComparison,
     ModelVersionCreate,
     ModelVersionRead,
     ModelVersionStateResponse,
@@ -220,6 +221,28 @@ async def list_model_versions(
         total=total,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get(
+    "/models/{id}/compare",
+    response_model=ModelVersionComparison,
+    status_code=status.HTTP_200_OK,
+    summary="Compare two versions of a model across metrics and provenance",
+)
+async def compare_model_versions(
+    id: uuid.UUID,
+    base_version_id: uuid.UUID = Query(..., description="Baseline model version ID"),
+    target_version_id: uuid.UUID = Query(..., description="Candidate target model version ID"),
+    service: ModelService = Depends(get_model_service),
+    current_user: User = Depends(get_current_user),
+) -> ModelVersionComparison:
+    """Compare two versions of the same model side by side."""
+    return await service.compare_model_versions(
+        model_id=id,
+        base_version_id=base_version_id,
+        target_version_id=target_version_id,
+        current_user=current_user,
     )
 
 

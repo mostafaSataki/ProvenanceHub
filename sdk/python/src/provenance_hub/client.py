@@ -746,3 +746,19 @@ class ProvenanceHubClient:
             f"/api/v1/lineage/export/{model_version_id}",
             params={"format": export_format},
         )
+
+    def compare_model_versions(
+        self,
+        model_id: str | uuid.UUID,
+        base_version_id: str | uuid.UUID,
+        target_version_id: str | uuid.UUID,
+    ) -> dict[str, Any]:
+        """Compare two versions of a model via GET /api/v1/models/{id}/compare."""
+        return self._request(
+            "GET",
+            f"/api/v1/models/{model_id}/compare",
+            params={
+                "base_version_id": str(base_version_id),
+                "target_version_id": str(target_version_id),
+            },
+        )

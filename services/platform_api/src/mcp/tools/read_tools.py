@@ -155,6 +155,41 @@ def register_read_tools(mcp: MCPServer) -> None:
         )
 
     @mcp.tool(
+        name="compare_model_versions",
+        description=(
+            "Compare two versions of a model side by side across evaluation metrics, "
+            "hyperparameters, Git commit, dataset version, and approval state."
+        ),
+    )
+    async def compare_model_versions(
+        model_id: str,
+        base_version_id: str,
+        target_version_id: str,
+    ) -> dict[str, Any]:
+        parsed_model_id = uuid.UUID(model_id)
+        parsed_base = uuid.UUID(base_version_id)
+        parsed_target = uuid.UUID(target_version_id)
+
+        async def _op(session: AsyncSession, ctx: McpAuthContext) -> dict[str, Any]:
+            service = ModelService(session)
+            comparison = await service.compare_model_versions(
+                model_id=parsed_model_id,
+                base_version_id=parsed_base,
+                target_version_id=parsed_target,
+                current_user=ctx.user,
+            )
+            return comparison.model_dump(mode="json")
+
+        return await run_mcp_operation(
+            tool_name="compare_model_versions",
+            required_scope=MCP_SCOPE_READ,
+            audit_action=AuditAction.LOGIN,
+            resource_type="Model",
+            resource_id=model_id,
+            handler=_op,
+        )
+
+    @mcp.tool(
         name="get_model_card",
         description="Retrieve the Markdown model card and updated_at precondition token for optimistic locking.",
     )

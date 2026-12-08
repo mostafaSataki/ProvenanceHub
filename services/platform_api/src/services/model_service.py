@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 from fastapi import BackgroundTasks, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from services.platform_api.src.core.config import get_settings
 from services.platform_api.src.core.db import get_sessionmaker
@@ -53,12 +54,16 @@ from services.platform_api.src.repositories.model_repository import (
     ModelVersionRepository,
 )
 from services.platform_api.src.schemas.model import (
+    MetricDelta,
     ModelCreate,
     ModelDownloadResponse,
     ModelUpdate,
+    ModelVersionComparison,
     ModelVersionCreate,
+    ModelVersionSnapshot,
     ModelVersionStateUpdate,
     ModelVersionUpdate,
+    ProvenanceDiff,
 )
 from services.platform_api.src.services.model_card_access_service import ModelCardAccessService
 from services.platform_api.src.services.model_card_markdown_service import ModelCardMarkdownService
@@ -1003,5 +1008,121 @@ class ModelService:
         stream = self.storage_service.get_object_stream(bucket, storage_key)
         content_type = meta.get("ContentType") or "image/png"
         return stream, content_type
+
+    async def _fetch_version_for_comparison(
+        self, model_id: uuid.UUID, version_id: uuid.UUID
+    ) -> ModelVersion:
+        """Load a ModelVersion with training run, dataset, evaluations, and approval."""
+        stmt = (
+            select(ModelVersion)
+            .where(ModelVersion.id == version_id)
+            .options(
+                selectinload(ModelVersion.training_run).selectinload(TrainingRun.dataset_version),
+                selectinload(ModelVersion.evaluations),
+                selectinload(ModelVersion.approval),
+            )
+        )
+        res = await self.session.execute(stmt)
+        mv = res.scalar_one_or_none()
+        if not mv:
+            raise EntityNotFoundError(f"ModelVersion with ID {version_id} does not exist.")
+        if mv.model_id != model_id:
+            raise EntityNotFoundError(
+                f"ModelVersion {version_id} does not belong to Model {model_id}."
+            )
+        return mv
+
+    @staticmethod
+    def _build_version_snapshot(mv: ModelVersion) -> ModelVersionSnapshot:
+        """Convert a loaded ModelVersion ORM instance into a comparison snapshot."""
+        tr = mv.training_run
+        dv = tr.dataset_version if tr else None
+        merged_metrics: dict[str, Any] = {}
+        if tr and tr.metrics:
+            merged_metrics.update(tr.metrics)
+        for ev in sorted(mv.evaluations, key=lambda item: item.created_at):
+            if ev.metrics:
+                merged_metrics.update(ev.metrics)
+
+        hyperparams: dict[str, Any] = {}
+        if tr:
+            hyperparams = dict(tr.hyperparameters or tr.training_config or {})
+
+        return ModelVersionSnapshot(
+            model_version_id=mv.id,
+            version_tag=mv.version_tag,
+            lifecycle_state=mv.lifecycle_state,
+            quantization=mv.quantization,
+            size_bytes=mv.size_bytes,
+            weights_checksum_sha256=mv.weights_checksum_sha256,
+            git_repo_url=tr.git_repo_url if tr else None,
+            git_commit_hash=tr.git_commit_hash if tr else None,
+            dataset_version_id=tr.dataset_version_id if tr else None,
+            dataset_commit_id=(dv.lakefs_commit_id or dv.checksum_sha256) if dv else None,
+            base_model_version_id=mv.base_model_version_id,
+            approval_decision=mv.approval.decision.value if mv.approval else None,
+            hyperparameters=hyperparams,
+            metrics=merged_metrics,
+        )
+
+    async def compare_model_versions(
+        self,
+        model_id: uuid.UUID,
+        base_version_id: uuid.UUID,
+        target_version_id: uuid.UUID,
+        current_user: User,
+    ) -> ModelVersionComparison:
+        """Compare two versions of the same model across metrics and provenance."""
+        model = await self.get_model(model_id, current_user=current_user)
+        base_mv = await self._fetch_version_for_comparison(model_id, base_version_id)
+        target_mv = await self._fetch_version_for_comparison(model_id, target_version_id)
+
+        base_snap = self._build_version_snapshot(base_mv)
+        target_snap = self._build_version_snapshot(target_mv)
+
+        metric_keys = sorted(set(base_snap.metrics.keys()) | set(target_snap.metrics.keys()))
+        metric_deltas: list[MetricDelta] = []
+        for key in metric_keys:
+            b_val = base_snap.metrics.get(key)
+            t_val = target_snap.metrics.get(key)
+            delta: float | None = None
+            if (
+                isinstance(b_val, (int, float))
+                and isinstance(t_val, (int, float))
+                and not isinstance(b_val, bool)
+                and not isinstance(t_val, bool)
+            ):
+                delta = round(float(t_val) - float(b_val), 6)
+            metric_deltas.append(
+                MetricDelta(metric=key, base_value=b_val, target_value=t_val, delta=delta)
+            )
+
+        hp_keys = sorted(
+            set(base_snap.hyperparameters.keys()) | set(target_snap.hyperparameters.keys())
+        )
+        hp_diffs: dict[str, dict[str, Any]] = {}
+        for key in hp_keys:
+            b_hp = base_snap.hyperparameters.get(key)
+            t_hp = target_snap.hyperparameters.get(key)
+            if b_hp != t_hp:
+                hp_diffs[key] = {"base": b_hp, "target": t_hp}
+
+        provenance_diff = ProvenanceDiff(
+            git_commit_changed=base_snap.git_commit_hash != target_snap.git_commit_hash,
+            dataset_version_changed=base_snap.dataset_version_id != target_snap.dataset_version_id,
+            base_model_changed=base_snap.base_model_version_id != target_snap.base_model_version_id,
+            checksum_changed=base_snap.weights_checksum_sha256 != target_snap.weights_checksum_sha256,
+            quantization_changed=base_snap.quantization != target_snap.quantization,
+            hyperparameter_diffs=hp_diffs,
+        )
+
+        return ModelVersionComparison(
+            model_id=model.id,
+            model_name=model.name,
+            base=base_snap,
+            target=target_snap,
+            metric_deltas=metric_deltas,
+            provenance_diff=provenance_diff,
+        )
 
 

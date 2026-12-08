@@ -387,3 +387,55 @@ class ModelDownloadResponse(BaseModel):
     size_bytes: int | None = Field(None, description="Model file size in bytes")
     checksum_sha256: str | None = Field(None, description="SHA-256 integrity hash")
 
+
+class ModelVersionSnapshot(BaseModel):
+    """Summary snapshot of a model version for side-by-side comparison."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    model_version_id: uuid.UUID
+    version_tag: str
+    lifecycle_state: ModelLifecycleState
+    quantization: str | None = None
+    size_bytes: int | None = None
+    weights_checksum_sha256: str | None = None
+    git_repo_url: str | None = None
+    git_commit_hash: str | None = None
+    dataset_version_id: uuid.UUID | None = None
+    dataset_commit_id: str | None = None
+    base_model_version_id: uuid.UUID | None = None
+    approval_decision: str | None = None
+    hyperparameters: dict[str, Any] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class MetricDelta(BaseModel):
+    """Difference between a metric in base and target model versions."""
+
+    metric: str
+    base_value: Any = None
+    target_value: Any = None
+    delta: float | None = None
+
+
+class ProvenanceDiff(BaseModel):
+    """Upstream provenance and artifact differences between two versions."""
+
+    git_commit_changed: bool
+    dataset_version_changed: bool
+    base_model_changed: bool
+    checksum_changed: bool
+    quantization_changed: bool
+    hyperparameter_diffs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class ModelVersionComparison(BaseModel):
+    """Side-by-side comparison of two versions of the same model."""
+
+    model_id: uuid.UUID
+    model_name: str
+    base: ModelVersionSnapshot
+    target: ModelVersionSnapshot
+    metric_deltas: list[MetricDelta] = Field(default_factory=list)
+    provenance_diff: ProvenanceDiff
+
