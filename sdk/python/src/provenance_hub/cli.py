@@ -79,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail if any reproducibility element is missing",
     )
 
+    # audit
+    audit_parser = sub.add_parser("audit", help="Audit trail verification commands")
+    audit_sub = audit_parser.add_subparsers(dest="audit_cmd", required=True)
+    audit_sub.add_parser("verify", help="Verify cryptographic audit hash chain integrity")
+
     return parser
 
 
@@ -181,6 +186,22 @@ def run_cli(
                 f"approved=True reproducible={is_reproducible}"
             )
             return 0
+
+        if args.command == "audit":
+            if args.audit_cmd == "verify":
+                res = cli.verify_audit_chain()
+                if not res.get("is_valid"):
+                    print(
+                        f"AUDIT CHAIN INVALID at id={res.get('broken_at_id')}: "
+                        f"{res.get('failure_reason')}",
+                        file=sys.stderr,
+                    )
+                    return 2
+                print(
+                    f"AUDIT CHAIN VALID: verified={res.get('verified_events')}/"
+                    f"{res.get('total_events')} head={res.get('head_hash')}"
+                )
+                return 0
 
     except ProvenanceHubError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

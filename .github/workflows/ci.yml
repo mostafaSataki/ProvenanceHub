@@ -27,6 +27,8 @@ jobs:
         run: |
           python -m ruff check \
             services/platform_api/src/mcp \
+            services/platform_api/src/models/audit.py \
+            services/platform_api/src/schemas/audit.py \
             services/platform_api/src/api/v1/lineage.py \
             services/platform_api/src/api/v1/audit.py \
             services/platform_api/src/services/audit_service.py \
@@ -34,6 +36,7 @@ jobs:
             services/platform_api/tests/unit/test_lineage_export.py \
             services/platform_api/tests/unit/test_model_comparison.py \
             services/platform_api/tests/unit/test_audit_export_and_stats.py \
+            services/platform_api/tests/unit/test_audit_hash_chain.py \
             sdk/python/src \
             sdk/tests/test_cli.py \
             sdk/tests/test_mcp_bridge.py

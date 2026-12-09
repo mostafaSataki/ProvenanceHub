@@ -15,11 +15,15 @@ from services.platform_api.src.core.exceptions import (
     EntityNotFoundError,
     ForbiddenError,
 )
-from services.platform_api.src.models.audit import AuditEvent
+from services.platform_api.src.models.audit import (
+    GENESIS_AUDIT_HASH,
+    AuditEvent,
+    compute_audit_event_hash,
+)
 from services.platform_api.src.models.enums import AuditAction, UserRole
 from services.platform_api.src.models.user import User
 from services.platform_api.src.repositories.audit_repository import AuditRepository
-from services.platform_api.src.schemas.audit import AuditEventRead
+from services.platform_api.src.schemas.audit import AuditChainVerificationResult, AuditEventRead
 
 
 class AuditService:
@@ -116,15 +120,96 @@ class AuditService:
                 "is not authorized to inspect audit logs. Requires ADMIN or AUDITOR role."
             )
 
+    async def verify_chain(self, current_user: User) -> AuditChainVerificationResult:
+        """Verify the cryptographic SHA-256 hash chain across all audit events."""
+        self._enforce_auditor_role(current_user)
+        events = await self.audit_repo.get_all_events_ordered()
+
+        total_events = len(events)
+        verified_events = 0
+        legacy_unchained = 0
+        chain_started = False
+        expected_prev = GENESIS_AUDIT_HASH
+        head_hash: str | None = None
+
+        for ev in events:
+            if not chain_started and ev.prev_hash is None and ev.event_hash is None:
+                legacy_unchained += 1
+                continue
+
+            chain_started = True
+            if ev.prev_hash is None or ev.event_hash is None:
+                return AuditChainVerificationResult(
+                    is_valid=False,
+                    total_events=total_events,
+                    verified_events=verified_events,
+                    legacy_unchained_events=legacy_unchained,
+                    head_hash=head_hash,
+                    broken_at_id=ev.id,
+                    failure_reason="Missing prev_hash or event_hash on chained audit record.",
+                )
+
+            if ev.prev_hash != expected_prev:
+                return AuditChainVerificationResult(
+                    is_valid=False,
+                    total_events=total_events,
+                    verified_events=verified_events,
+                    legacy_unchained_events=legacy_unchained,
+                    head_hash=head_hash,
+                    broken_at_id=ev.id,
+                    failure_reason=(
+                        f"prev_hash mismatch (expected {expected_prev[:12]}..., "
+                        f"found {ev.prev_hash[:12]}...)."
+                    ),
+                )
+
+            expected_hash = compute_audit_event_hash(
+                prev_hash=ev.prev_hash,
+                event_timestamp=ev.event_timestamp,
+                action=ev.action,
+                user_id=ev.user_id,
+                user_name=ev.user_name,
+                team_id=ev.team_id,
+                resource_type=ev.resource_type,
+                resource_id=ev.resource_id,
+                request_ip=ev.request_ip,
+                user_agent=ev.user_agent,
+                details=ev.details,
+            )
+            if ev.event_hash != expected_hash:
+                return AuditChainVerificationResult(
+                    is_valid=False,
+                    total_events=total_events,
+                    verified_events=verified_events,
+                    legacy_unchained_events=legacy_unchained,
+                    head_hash=head_hash,
+                    broken_at_id=ev.id,
+                    failure_reason="event_hash digest mismatch (record payload was modified).",
+                )
+
+            verified_events += 1
+            expected_prev = ev.event_hash
+            head_hash = ev.event_hash
+
+        return AuditChainVerificationResult(
+            is_valid=True,
+            total_events=total_events,
+            verified_events=verified_events,
+            legacy_unchained_events=legacy_unchained,
+            head_hash=head_hash,
+        )
+
     async def get_stats(self, current_user: User) -> dict[str, Any]:
-        """Retrieve exact database-wide audit statistics."""
+        """Retrieve exact database-wide audit statistics and live hash-chain validity."""
         self._enforce_auditor_role(current_user)
         stats = await self.audit_repo.get_stats()
+        chain_status = await self.verify_chain(current_user)
         return {
             "totalEvents": stats["total_events"],
             "securityMutations": stats["security_mutations"],
             "approvalsRecorded": stats["approvals_recorded"],
-            "tamperProofChainValid": True,
+            "tamperProofChainValid": chain_status.is_valid,
+            "headHash": chain_status.head_hash,
         }
 
     async def export_events(

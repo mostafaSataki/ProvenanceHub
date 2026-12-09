@@ -666,6 +666,10 @@ class ProvenanceHubClient:
         """Retrieve a specific audit event by ID via GET /api/v1/audit/{id}."""
         return self._request("GET", f"/api/v1/audit/{event_id}")
 
+    def verify_audit_chain(self) -> dict[str, Any]:
+        """Verify cryptographic audit hash chain via GET /api/v1/audit/verify-chain."""
+        return self._request("GET", "/api/v1/audit/verify-chain")
+
     # --- Additional Read / MCP Convenience Methods ---
 
     def list_runs(

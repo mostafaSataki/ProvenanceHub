@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from services.platform_api.src.api.deps import get_audit_service, require_auditor
 from services.platform_api.src.models.enums import AuditAction
 from services.platform_api.src.models.user import User
-from services.platform_api.src.schemas.audit import AuditEventRead
+from services.platform_api.src.schemas.audit import AuditChainVerificationResult, AuditEventRead
 from services.platform_api.src.schemas.common import PaginatedResponse
 from services.platform_api.src.services.audit_service import AuditService
 
@@ -143,6 +143,20 @@ async def export_audit_events(
             "Content-Disposition": f'attachment; filename="audit-export.{format}"',
         },
     )
+
+
+@router.get(
+    "/audit/verify-chain",
+    response_model=AuditChainVerificationResult,
+    status_code=status.HTTP_200_OK,
+    summary="Verify cryptographic SHA-256 hash chain of the audit trail",
+)
+async def verify_audit_chain(
+    service: AuditService = Depends(get_audit_service),
+    current_user: User = Depends(require_auditor),
+) -> AuditChainVerificationResult:
+    """Verify tamper-evident hash chain across all audit_events rows."""
+    return await service.verify_chain(current_user)
 
 
 @router.get(

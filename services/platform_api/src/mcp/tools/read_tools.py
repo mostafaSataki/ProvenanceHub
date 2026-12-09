@@ -579,3 +579,22 @@ def register_read_tools(mcp: MCPServer) -> None:
             resource_id=resource_id or "audit_trail",
             handler=_op,
         )
+
+    @mcp.tool(
+        name="verify_audit_chain",
+        description="Verify the tamper-evident SHA-256 hash chain across all audit trail events (ADMIN/AUDITOR only).",
+    )
+    async def verify_audit_chain() -> dict[str, Any]:
+        async def _op(session: AsyncSession, ctx: McpAuthContext) -> dict[str, Any]:
+            service = AuditService(session)
+            result = await service.verify_chain(ctx.user)
+            return result.model_dump(mode="json")
+
+        return await run_mcp_operation(
+            tool_name="verify_audit_chain",
+            required_scope=MCP_SCOPE_READ,
+            audit_action=AuditAction.LOGIN,
+            resource_type="AuditEvent",
+            resource_id="hash_chain",
+            handler=_op,
+        )
