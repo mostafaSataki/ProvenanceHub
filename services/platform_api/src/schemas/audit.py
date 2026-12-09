@@ -27,6 +27,20 @@ class AuditEventRead(BaseModel):
     details: dict[str, Any] = Field(
         default_factory=dict, description="Contextual action metadata and payload snapshot"
     )
+    prev_hash: str | None = Field(None, description="SHA-256 hash of the preceding audit event")
+    event_hash: str | None = Field(None, description="SHA-256 digest of this audit event")
+
+
+class AuditChainVerificationResult(BaseModel):
+    """Cryptographic verification report for the append-only audit hash chain."""
+
+    is_valid: bool
+    total_events: int
+    verified_events: int
+    legacy_unchained_events: int = 0
+    head_hash: str | None = None
+    broken_at_id: int | None = None
+    failure_reason: str | None = None
 
 
 class AuditEventCreate(BaseModel):

@@ -113,3 +113,35 @@ def test_cli_lineage_export_and_compare(tmp_path: Path, capsys) -> None:
     assert cmp_code == 0
     parsed = json.loads(capsys.readouterr().out)
     assert parsed["model_id"] == model_id
+
+
+def test_cli_audit_verify(capsys) -> None:
+    """Verify audit verify exits 0 when valid and 2 when chain is broken."""
+    ok_client = _make_client(
+        lambda req: httpx.Response(
+            200,
+            json={
+                "is_valid": True,
+                "total_events": 5,
+                "verified_events": 5,
+                "head_hash": "a" * 64,
+            },
+        )
+    )
+    assert run_cli(["audit", "verify"], client=ok_client) == 0
+    assert "AUDIT CHAIN VALID" in capsys.readouterr().out
+
+    bad_client = _make_client(
+        lambda req: httpx.Response(
+            200,
+            json={
+                "is_valid": False,
+                "total_events": 5,
+                "verified_events": 2,
+                "broken_at_id": 3,
+                "failure_reason": "digest mismatch",
+            },
+        )
+    )
+    assert run_cli(["audit", "verify"], client=bad_client) == 2
+    assert "AUDIT CHAIN INVALID at id=3" in capsys.readouterr().err

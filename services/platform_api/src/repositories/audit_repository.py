@@ -144,3 +144,13 @@ class AuditRepository(BaseRepository[AuditEvent]):
         stmt = stmt.order_by(AuditEvent.event_timestamp.asc(), AuditEvent.id.asc()).limit(limit)
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def get_all_events_ordered(self) -> Sequence[AuditEvent]:
+        """Fetch all audit events ordered strictly by ascending sequence ID."""
+        stmt = (
+            select(AuditEvent)
+            .order_by(AuditEvent.id.asc())
+            .execution_options(populate_existing=True)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
