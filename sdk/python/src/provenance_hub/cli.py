@@ -84,6 +84,35 @@ def build_parser() -> argparse.ArgumentParser:
     audit_sub = audit_parser.add_subparsers(dest="audit_cmd", required=True)
     audit_sub.add_parser("verify", help="Verify cryptographic audit hash chain integrity")
 
+    # policy-check
+    policy_parser = sub.add_parser(
+        "policy-check", help="Evaluate declarative governance policy rules on a model version"
+    )
+    policy_parser.add_argument("model_version_id", help="ModelVersion UUID")
+    policy_parser.add_argument(
+        "--require-reproducible",
+        action="store_true",
+        help="Require complete reproducibility lineage package",
+    )
+    policy_parser.add_argument(
+        "--min-evals",
+        type=int,
+        default=1,
+        help="Minimum number of PASSED evaluations required",
+    )
+    policy_parser.add_argument(
+        "--require-eval-type",
+        action="append",
+        default=[],
+        help="Required evaluation type (can be passed multiple times)",
+    )
+    policy_parser.add_argument(
+        "--require-card-section",
+        action="append",
+        default=[],
+        help="Required Markdown heading in Model Card (can be passed multiple times)",
+    )
+
     return parser
 
 
@@ -202,6 +231,32 @@ def run_cli(
                     f"{res.get('total_events')} head={res.get('head_hash')}"
                 )
                 return 0
+
+        if args.command == "policy-check":
+            spec = {
+                "require_reproducibility": args.require_reproducible,
+                "min_passed_evaluations": args.min_evals,
+                "required_eval_types": args.require_eval_type,
+                "required_model_card_sections": args.require_card_section,
+            }
+            report = cli.evaluate_policy(args.model_version_id, policy=spec)
+            if not report.get("passed"):
+                failed = [
+                    r.get("rule_id")
+                    for r in (report.get("results") or [])
+                    if not r.get("passed")
+                ]
+                print(
+                    f"POLICY FAILED (score={report.get('score')}): "
+                    f"failed_rules={', '.join(failed)}",
+                    file=sys.stderr,
+                )
+                return 2
+            print(
+                f"POLICY PASSED: model_version={args.model_version_id} "
+                f"score={report.get('score')} ({report.get('passed_rules')}/{report.get('total_rules')})"
+            )
+            return 0
 
     except ProvenanceHubError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

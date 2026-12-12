@@ -14,6 +14,7 @@ from services.platform_api.src.api.v1.model_card_media import (
     router as model_card_media_router,
 )
 from services.platform_api.src.api.v1.models import router as models_router
+from services.platform_api.src.api.v1.policies import router as policies_router
 from services.platform_api.src.api.v1.projects import router as projects_router
 from services.platform_api.src.api.v1.roles import router as roles_router
 from services.platform_api.src.api.v1.runs import router as runs_router
@@ -38,6 +39,7 @@ api_v1_router.include_router(runs_router)
 api_v1_router.include_router(lineage_router)
 api_v1_router.include_router(evaluations_router)
 api_v1_router.include_router(approvals_router)
+api_v1_router.include_router(policies_router)
 api_v1_router.include_router(audit_router)
 api_v1_router.include_router(telemetry_router)
 api_v1_router.include_router(backup_router)
