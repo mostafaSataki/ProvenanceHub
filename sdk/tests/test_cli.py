@@ -178,3 +178,23 @@ def test_cli_policy_check(capsys) -> None:
     err = capsys.readouterr().err
     assert "POLICY FAILED" in err
     assert "formal_approval_granted" in err
+
+
+def test_cli_impact(capsys) -> None:
+    """Verify impact command fetches blast radius report and prints JSON."""
+    dv_id = str(uuid.uuid4())
+    client = _make_client(
+        lambda req: httpx.Response(
+            200,
+            json={
+                "source_type": "DATASET_VERSION",
+                "source_id": dv_id,
+                "total_downstream_models": 3,
+                "risk_level": "HIGH",
+            },
+        )
+    )
+    assert run_cli(["impact", "dataset_version", dv_id], client=client) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["risk_level"] == "HIGH"
+    assert out["total_downstream_models"] == 3

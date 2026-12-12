@@ -212,3 +212,35 @@ class LineageExportResponse(BaseModel):
     content_type: str
     digest_sha256: str = Field(..., description="Deterministic SHA-256 digest of exported content")
     content: dict[str, Any] | str = Field(..., description="Exported CycloneDX, Mermaid, or Bundle")
+
+
+class ImpactedModelRef(BaseModel):
+    """Downstream model version impacted by an upstream dataset or base model."""
+
+    model_id: uuid.UUID
+    model_name: str
+    model_version_id: uuid.UUID
+    version_tag: str
+    lifecycle_state: str
+    project_id: uuid.UUID
+    project_name: str | None = None
+    team_id: uuid.UUID | None = None
+    team_name: str | None = None
+    is_production_critical: bool
+    depth: int = Field(..., ge=1, description="Hop distance from the source asset")
+
+
+class BlastRadiusReport(BaseModel):
+    """Downstream impact / blast-radius analysis report."""
+
+    source_type: LineageNodeType
+    source_id: uuid.UUID
+    source_label: str
+    total_downstream_models: int
+    production_critical_count: int
+    affected_training_runs: int
+    affected_datasets: int
+    affected_project_ids: list[uuid.UUID] = Field(default_factory=list)
+    affected_team_ids: list[uuid.UUID] = Field(default_factory=list)
+    risk_level: str = Field(..., description="NONE, LOW, MEDIUM, or HIGH")
+    impacted_models: list[ImpactedModelRef] = Field(default_factory=list)
