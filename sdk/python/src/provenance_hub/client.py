@@ -465,6 +465,19 @@ class ProvenanceHubClient:
         """Retrieve forward lineage graph via GET /api/v1/lineage/trace-forward/{id}."""
         return self._request("GET", f"/api/v1/lineage/trace-forward/{dataset_version_id}")
 
+    def get_blast_radius(
+        self,
+        target_type: str,
+        target_id: str | uuid.UUID,
+    ) -> dict[str, Any]:
+        """Analyze downstream blast radius for 'dataset_version' or 'model_version'."""
+        normalized = target_type.strip().lower()
+        if normalized == "dataset_version":
+            return self._request("GET", f"/api/v1/lineage/impact/dataset-version/{target_id}")
+        if normalized == "model_version":
+            return self._request("GET", f"/api/v1/lineage/impact/model-version/{target_id}")
+        raise ValueError("target_type must be 'dataset_version' or 'model_version'")
+
     # --- Governance: Evaluations, Approvals & Promotions ---
 
     def create_evaluation(

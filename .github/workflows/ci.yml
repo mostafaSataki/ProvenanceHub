@@ -40,6 +40,7 @@ jobs:
             services/platform_api/tests/unit/test_model_comparison.py \
             services/platform_api/tests/unit/test_audit_export_and_stats.py \
             services/platform_api/tests/unit/test_audit_hash_chain.py \
+            services/platform_api/tests/unit/test_blast_radius.py \
             services/platform_api/tests/unit/test_policy_engine.py \
             sdk/python/src \
             sdk/tests/test_cli.py \

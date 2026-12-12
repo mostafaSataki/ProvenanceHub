@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from services.platform_api.src.api.deps import get_current_user, get_lineage_service
 from services.platform_api.src.models.user import User
 from services.platform_api.src.schemas.lineage import (
+    BlastRadiusReport,
     LineageExportFormat,
     LineageExportResponse,
     LineageGraphResponse,
@@ -82,3 +83,33 @@ async def export_lineage(
         model_version_id=model_version_id,
         export_format=format,
     )
+
+
+@router.get(
+    "/lineage/impact/dataset-version/{dataset_version_id}",
+    response_model=BlastRadiusReport,
+    status_code=status.HTTP_200_OK,
+    summary="Analyze downstream blast radius of a DatasetVersion",
+)
+async def analyze_dataset_impact(
+    dataset_version_id: uuid.UUID,
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> BlastRadiusReport:
+    """Compute transitive downstream models, runs, synthetic datasets, and risk level."""
+    return await service.analyze_dataset_blast_radius(dataset_version_id=dataset_version_id)
+
+
+@router.get(
+    "/lineage/impact/model-version/{model_version_id}",
+    response_model=BlastRadiusReport,
+    status_code=status.HTTP_200_OK,
+    summary="Analyze downstream blast radius of a ModelVersion",
+)
+async def analyze_model_impact(
+    model_version_id: uuid.UUID,
+    service: LineageService = Depends(get_lineage_service),
+    current_user: User = Depends(get_current_user),
+) -> BlastRadiusReport:
+    """Compute transitive downstream derived models, synthetic datasets, and risk level."""
+    return await service.analyze_model_blast_radius(model_version_id=model_version_id)

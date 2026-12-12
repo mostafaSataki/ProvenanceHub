@@ -113,6 +113,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Required Markdown heading in Model Card (can be passed multiple times)",
     )
 
+    # impact
+    impact_parser = sub.add_parser(
+        "impact", help="Analyze downstream blast radius of a dataset or model version"
+    )
+    impact_parser.add_argument(
+        "target_type",
+        choices=["dataset_version", "model_version"],
+        help="Source asset type",
+    )
+    impact_parser.add_argument("target_id", help="DatasetVersion or ModelVersion UUID")
+
     return parser
 
 
@@ -256,6 +267,10 @@ def run_cli(
                 f"POLICY PASSED: model_version={args.model_version_id} "
                 f"score={report.get('score')} ({report.get('passed_rules')}/{report.get('total_rules')})"
             )
+            return 0
+
+        if args.command == "impact":
+            _print_json(cli.get_blast_radius(args.target_type, args.target_id))
             return 0
 
     except ProvenanceHubError as exc:

@@ -640,3 +640,42 @@ def register_read_tools(mcp: MCPServer) -> None:
             resource_id=model_version_id,
             handler=_op,
         )
+
+    @mcp.tool(
+        name="analyze_blast_radius",
+        description=(
+            "Analyze downstream blast radius (affected models, production-critical count, "
+            "teams, and risk level) for a dataset_version or model_version."
+        ),
+    )
+    async def analyze_blast_radius(
+        target_type: str,
+        target_id: str,
+    ) -> dict[str, Any]:
+        normalized_type = target_type.strip().lower()
+        if normalized_type not in ("dataset_version", "model_version"):
+            raise ValueError("target_type must be 'dataset_version' or 'model_version'.")
+        parsed_id = uuid.UUID(target_id)
+
+        async def _op(session: AsyncSession, ctx: McpAuthContext) -> dict[str, Any]:
+            lineage_service = LineageService(session)
+            if normalized_type == "dataset_version":
+                dataset_service = DatasetService(session)
+                dv = await dataset_service.get_dataset_version(parsed_id)
+                await dataset_service.get_dataset(dv.dataset_id, current_user=ctx.user)
+                report = await lineage_service.analyze_dataset_blast_radius(parsed_id)
+            else:
+                model_service = ModelService(session)
+                mv = await model_service.get_model_version(parsed_id)
+                await model_service.get_model(mv.model_id, current_user=ctx.user)
+                report = await lineage_service.analyze_model_blast_radius(parsed_id)
+            return report.model_dump(mode="json")
+
+        return await run_mcp_operation(
+            tool_name="analyze_blast_radius",
+            required_scope=MCP_SCOPE_READ,
+            audit_action=AuditAction.LOGIN,
+            resource_type="LineageImpact",
+            resource_id=target_id,
+            handler=_op,
+        )
