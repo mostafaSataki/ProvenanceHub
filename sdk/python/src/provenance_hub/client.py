@@ -670,6 +670,18 @@ class ProvenanceHubClient:
         """Verify cryptographic audit hash chain via GET /api/v1/audit/verify-chain."""
         return self._request("GET", "/api/v1/audit/verify-chain")
 
+    def evaluate_policy(
+        self,
+        model_version_id: str | uuid.UUID,
+        policy: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate a model version against a governance policy via POST /api/v1/policies/evaluate/{id}."""
+        return self._request(
+            "POST",
+            f"/api/v1/policies/evaluate/{model_version_id}",
+            json=policy or {},
+        )
+
     # --- Additional Read / MCP Convenience Methods ---
 
     def list_runs(

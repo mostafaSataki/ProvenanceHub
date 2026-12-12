@@ -25,6 +25,7 @@ from services.platform_api.src.services.lineage_service import LineageService
 from services.platform_api.src.services.mlflow_service import MLflowService
 from services.platform_api.src.services.model_card_media_service import ModelCardMediaService
 from services.platform_api.src.services.model_service import ModelService
+from services.platform_api.src.services.policy_service import PolicyService
 from services.platform_api.src.services.profile_service import ProfileService
 from services.platform_api.src.services.role_service import RoleService
 from services.platform_api.src.services.storage_service import StorageService
@@ -252,6 +253,13 @@ def get_lineage_service(
 ) -> LineageService:
     """Dependency provider for LineageService."""
     return LineageService(session=session)
+
+
+def get_policy_service(
+    session: AsyncSession = Depends(get_db_session),
+) -> PolicyService:
+    """Dependency provider for PolicyService."""
+    return PolicyService(session=session)
 
 
 def get_evaluation_service(

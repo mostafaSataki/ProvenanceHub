@@ -17,6 +17,7 @@ from services.platform_api.src.schemas.dataset import DatasetRead, DatasetVersio
 from services.platform_api.src.schemas.evaluation import EvaluationListItem
 from services.platform_api.src.schemas.lineage import LineageExportFormat
 from services.platform_api.src.schemas.model import ModelListItem, ModelRead, ModelVersionRead
+from services.platform_api.src.schemas.policy import GovernancePolicySpec
 from services.platform_api.src.schemas.run import TrainingRunRead
 from services.platform_api.src.schemas.team import ProjectRead
 from services.platform_api.src.services.approval_service import ApprovalService
@@ -26,6 +27,7 @@ from services.platform_api.src.services.evaluation_service import EvaluationServ
 from services.platform_api.src.services.lineage_service import LineageService
 from services.platform_api.src.services.mlflow_service import MLflowService
 from services.platform_api.src.services.model_service import ModelService
+from services.platform_api.src.services.policy_service import PolicyService
 from services.platform_api.src.services.team_service import TeamService
 from services.platform_api.src.services.training_run_service import TrainingRunService
 
@@ -596,5 +598,45 @@ def register_read_tools(mcp: MCPServer) -> None:
             audit_action=AuditAction.LOGIN,
             resource_type="AuditEvent",
             resource_id="hash_chain",
+            handler=_op,
+        )
+
+    @mcp.tool(
+        name="evaluate_governance_policy",
+        description=(
+            "Evaluate a model_version_id against declarative AI governance rules "
+            "(checksum, approval, reproducibility, evaluation types, and Model Card sections)."
+        ),
+    )
+    async def evaluate_governance_policy(
+        model_version_id: str,
+        require_reproducibility: bool = False,
+        min_passed_evaluations: int = 1,
+        required_eval_types: list[str] | None = None,
+        required_model_card_sections: list[str] | None = None,
+    ) -> dict[str, Any]:
+        parsed_mv_id = uuid.UUID(model_version_id)
+        spec = GovernancePolicySpec(
+            require_reproducibility=require_reproducibility,
+            min_passed_evaluations=max(0, min_passed_evaluations),
+            required_eval_types=required_eval_types or [],
+            required_model_card_sections=required_model_card_sections or [],
+        )
+
+        async def _op(session: AsyncSession, ctx: McpAuthContext) -> dict[str, Any]:
+            service = PolicyService(session)
+            report = await service.evaluate_model_version(
+                model_version_id=parsed_mv_id,
+                policy=spec,
+                current_user=ctx.user,
+            )
+            return report.model_dump(mode="json")
+
+        return await run_mcp_operation(
+            tool_name="evaluate_governance_policy",
+            required_scope=MCP_SCOPE_READ,
+            audit_action=AuditAction.LOGIN,
+            resource_type="PolicyEvaluation",
+            resource_id=model_version_id,
             handler=_op,
         )

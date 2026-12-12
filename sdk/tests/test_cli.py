@@ -145,3 +145,36 @@ def test_cli_audit_verify(capsys) -> None:
     )
     assert run_cli(["audit", "verify"], client=bad_client) == 2
     assert "AUDIT CHAIN INVALID at id=3" in capsys.readouterr().err
+
+
+def test_cli_policy_check(capsys) -> None:
+    """Verify policy-check exits 0 when passed and 2 when policy fails."""
+    mv_id = str(uuid.uuid4())
+    ok_client = _make_client(
+        lambda req: httpx.Response(
+            200,
+            json={"passed": True, "score": 1.0, "passed_rules": 4, "total_rules": 4, "results": []},
+        )
+    )
+    assert run_cli(["policy-check", mv_id, "--require-reproducible"], client=ok_client) == 0
+    assert "POLICY PASSED" in capsys.readouterr().out
+
+    bad_client = _make_client(
+        lambda req: httpx.Response(
+            200,
+            json={
+                "passed": False,
+                "score": 0.5,
+                "passed_rules": 2,
+                "total_rules": 4,
+                "results": [
+                    {"rule_id": "formal_approval_granted", "passed": False},
+                    {"rule_id": "required_eval_types", "passed": False},
+                ],
+            },
+        )
+    )
+    assert run_cli(["policy-check", mv_id, "--require-eval-type", "safety"], client=bad_client) == 2
+    err = capsys.readouterr().err
+    assert "POLICY FAILED" in err
+    assert "formal_approval_granted" in err
